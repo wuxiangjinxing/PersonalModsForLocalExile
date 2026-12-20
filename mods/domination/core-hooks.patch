@@ -238,7 +238,7 @@ index 66acaa0..644fa55 100644
  
      internal static byte[]? SentinelOwnershipPresentation(Player player)
 diff --git a/Modules/Core/Game/Monster/Summons.cs b/Modules/Core/Game/Monster/Summons.cs
-index 9262393..161a1de 100644
+index 9262393..a924e33 100644
 --- a/Modules/Core/Game/Monster/Summons.cs
 +++ b/Modules/Core/Game/Monster/Summons.cs
 @@ -12,6 +12,8 @@ public static partial class Game
@@ -376,7 +376,20 @@ index 9262393..161a1de 100644
          { GemLevel = gem.Level, Quality = gem.Quality, Own = SummonOwnStats(player, definition.Family, gem), Player = new(playerStats), Limit = limit,
              SummonedAt = replacement?.SummonedAt ?? reformingSpectre?.SummonedAt ?? AreaTime(player),
              RestoredInArea = replacement?.Old.RestoredInArea ?? reformingSpectre?.RestoredInArea ?? arrival,
-@@ -1339,10 +1375,17 @@ public static partial class Game
+@@ -1135,6 +1171,12 @@ public static partial class Game
+             ownedInitialDeath: pools.Fatal,
+             ownedLooks: reflection ? Looks(player, ItemsOf(player)) : SummonLooks(player, visibleGear),
+             ownedBaseData: baseData,
++            // A same-species raised champion keeps its enemy body, name and modifiers so the player can inspect it.
++            // The client's cursor picker (0x140166320) refuses a same-team monster whose Positioned team carries the
++            // IsMinion bit (0x8000): that branch only lets the cursor pick a usable corpse, so a minion carrying it
++            // never becomes the hovered target and shows no name, bar or mod lines. The server keeps the ordinary
++            // minion (AlliedMinion, OwnerId, is_player_minion); only the create's Positioned team goes out as team 0.
++            shape: definition.KeepsRaisedLevel ? m => m with { IsMinion = false } : null,
+             ownedAdmission: () => (replacement is null || SummonReplacementCurrentLocked(player, replacement))
+                 && (animated?.GuardianGear is not { } guardian || AnimatedGuardianGearCurrentLocked(player, guardian))
+                 && AdmitAnimatedSource(),
+@@ -1339,10 +1381,17 @@ public static partial class Game
  
      static bool CanReformSpectreLocked(Player player, GolemState.Golem spectre, double now)
      {
@@ -397,7 +410,7 @@ index 9262393..161a1de 100644
      }
  
      static bool RefreshSpectreLimitLocked(Player player, IReadOnlyDictionary<uint, int> playerStats, double now)
-@@ -1547,7 +1590,7 @@ public static partial class Game
+@@ -1547,7 +1596,7 @@ public static partial class Game
                  if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
                  { transientAbort = true; break; }
                  var old = restore[i];
@@ -406,7 +419,7 @@ index 9262393..161a1de 100644
                      && (definition.Id != "SummonSkeletons" || !PermanentSkeletonWarriors(definition, CharacterPlayerStats(player))))
                  {
                      guard.NextIndex = i + 1;
-@@ -1561,7 +1604,9 @@ public static partial class Game
+@@ -1561,7 +1610,9 @@ public static partial class Game
                  int bodySize = Monsters.Find(restoredVariety) is { } v ? Math.Clamp(v.ObjectSize - 1, 0, 127) : 1;
                  uint restoredId = await SummonFighter(player, source, definition,
                      NextToPlayer(player, bodySize), restoredVariety: restoredVariety, life: old.Life, restoredEquipment: old.Equipment,
@@ -417,7 +430,7 @@ index 9262393..161a1de 100644
                  if (restoredId == 0)
                  {
                      if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
-@@ -1601,6 +1646,12 @@ public static partial class Game
+@@ -1601,6 +1652,12 @@ public static partial class Game
      static bool PendingSpectreRecovery(GolemState.Golem fighter) =>
          fighter.Definition.Kind == "Spectre" && fighter.Monster.Dead && double.IsFinite(fighter.ReviveAt);
  
@@ -430,7 +443,7 @@ index 9262393..161a1de 100644
      public static async Task SummonsTick(Player player, double now)
      {
          if (!player.Connection.PlayerSent || !CurrentGameWork || player.Closed || player.LeavingArea
-@@ -1741,14 +1792,23 @@ public static partial class Game
+@@ -1741,14 +1798,23 @@ public static partial class Game
                  var summon = state.Definitions[fighter.Id];
                  var limitPool = SummonLimitPool(summon);
                  int liveLimit = spiritGuards ? RangedAnimatedWeaponLimit(playerStats) : SummonLimit(player, summon, gem);
@@ -459,7 +472,7 @@ index 9262393..161a1de 100644
                  {
                      rescaled.Add((fighter, state.Definitions[fighter.Id],
                          fighter.Equipment.Count > 0 ? fighter.Equipment : null, fighter.Monster.Variety!.Id,
-@@ -1764,9 +1824,19 @@ public static partial class Game
+@@ -1764,9 +1830,19 @@ public static partial class Game
              }
          }
          foreach (var (old, definition) in reforming)
