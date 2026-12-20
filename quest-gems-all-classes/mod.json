@@ -1,0 +1,12 @@
+{
+  "id": "quest-gems-all-classes",
+  "name": "Quest Gems: All Classes",
+  "author": "caoli",
+  "description": "Lets every class pick any skill gem a quest offers to any class.",
+  "version": "1.1.0",
+  "compatibleClientVersions": [
+    "0.9.1-beta"
+  ],
+  "kind": "script",
+  "depends": []
+}

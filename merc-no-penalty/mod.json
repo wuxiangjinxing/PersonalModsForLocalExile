@@ -1,0 +1,15 @@
+{
+  "id": "merc-no-penalty",
+  "name": "Mercenary: Tuning",
+  "description": "Removes the Noble Blood damage penalty and sends your reserve permanent mercenaries into battle as shadow copies that follow and fight with you, built from their own roster record and equipped gear.",
+  "author": "caoli",
+  "version": "1.4.0",
+  "compatibleClientVersions": [
+    "0.9.1-beta"
+  ],
+  "kind": "script",
+  "depends": [
+    "Game",
+    "Mercenary"
+  ]
+}

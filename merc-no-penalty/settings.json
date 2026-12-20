@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "settings": {
+    "enabled": {
+      "type": "bool",
+      "default": true,
+      "label": "Remove damage penalty",
+      "description": "Remove the Noble Blood penalty that reduces permanent mercenary and minion damage from level 44 onward. Also controls spawning of shadow mercenaries. Turn off to restore the original penalty and stop spawning shadows."
+    },
+    "shadowAllies": {
+      "type": "bool",
+      "default": true,
+      "label": "Spawn shadow mercenaries",
+      "description": "Mirror your reserve permanent mercenaries (hired members of the roster that are not the invited follower) as shadow copies that follow and fight while your mercenary is accompanying you."
+    },
+    "shadowCount": {
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 6,
+      "label": "Maximum shadow mercenaries",
+      "description": "Maximum number of reserve permanent mercenaries to mirror per combat area (0-6). Each shadow copies that roster member's class, build, level, name, skills, equipped gear and stats. Fewer shadows spawn if you have fewer reserve mercenaries. They are not native companions: no equipment UI, Link support or roster slot."
+    }
+  }
+}
