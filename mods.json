@@ -40,8 +40,8 @@
       "id": "domination",
       "name": "支配 (Domination)",
       "author": "LocalExile",
-      "description": "When a Scion uses Dominating Blow or Absolution (including their alternate and Vaal versions), a marked enemy that dies - Unique enemies included - is raised as a permanent minion of the defeated enemy's own monster type, keeping its modifiers, name modifiers and rarity.",
-      "version": "2.0.0",
+      "description": "Scions can raise marked enemies with Dominating Blow or Absolution as a permanent champion of the same monster type. Toggle capture off to heal the current champion when marked enemies die.",
+      "version": "2.1.0",
       "kind": "script",
       "depends": [
         "Game"

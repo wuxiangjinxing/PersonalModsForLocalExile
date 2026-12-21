@@ -10,6 +10,49 @@ index a5850c9..c6c46d0 100644
  | `MonsterHitTaken` | a monster hit lands. `Incoming` gives damage by type before avoidance, `Taken` gives it after mitigation, and `Damage` counts life and energy shield lost | |
  | `PlayerDamageOverTime` | a typed damage tick reaches the player's resources. Amounts include mitigation and precede energy shield and life allocation | |
  | `MonsterHitDealt` | a hit is applied to a monster (under the combat lock). `Damage` is the post-mitigation hit total before life/ES clamping, `LifeLost`/`ShieldLost` are actual resources removed, `Physical`/`Fire`/`Cold`/`Lightning`/`Chaos` apportion `Damage` when typed, and `Critical`/`DirectPlayerHit`/`KillingBlow`/`Reflected` classify the hit | |
+diff --git a/Modules/Core/Game/Monster/GolemCombat.cs b/Modules/Core/Game/Monster/GolemCombat.cs
+index afcd1df..cf65da2 100644
+--- a/Modules/Core/Game/Monster/GolemCombat.cs
++++ b/Modules/Core/Game/Monster/GolemCombat.cs
+@@ -471,7 +471,7 @@ public static partial class Game
+         int targetRadius = Math.Max(0, LivingCollision.Size(target.M));
+         if (spectre && distance > (m.Variety?.AttackRange ?? 8) + targetRadius
+             && g.Abilities.FirstOrDefault(a => a.Effect == SpectrePhaseRun && GolemReady(g, a, now)
+-                && GolemUsable(g, a)) is { } phaseRun)
++                && GolemUsable(player, g, a)) is { } phaseRun)
+         {
+             GolemReserveLocked(player, g, phaseRun, 0, null, here, now);
+             return;
+@@ -486,7 +486,7 @@ public static partial class Game
+                 || spectre && SpectreUtilityAction(a.Effect) || AscendedSentinelTrigger(a.Effect))
+                 && (!AscendedDominanceTeleport(a.Effect)
+                     || distance > GolemStat(a.Stats, Stat.TeleportAdditionalDistanceBetweenSelfAndTarget) + targetRadius)
+-                && GolemUsable(g, a) && GolemReady(g, a, now)
++                && GolemUsable(player, g, a) && GolemReady(g, a, now)
+                 && (a.Effect != CannibalCremation || cremationCorpse.Value is not null)
+                 && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance) && SpectreCanSpendLife(g, a))
+                 && (a.Effect == CannibalCremation || distance <= a.Attack.Range + LivingCollision.Size(target.M)
+@@ -520,7 +520,7 @@ public static partial class Game
+                 if (Dist(owner, retreat) <= ownerRange) GolemMoveLocked(player, g, retreat, now);
+                 return;
+             }
+-            double range = g.Abilities.Where(a => GolemUsable(g, a)
++            double range = g.Abilities.Where(a => GolemUsable(player, g, a)
+                 && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance))).Select(a => a.Attack.Range).DefaultIfEmpty(8).Min();
+             double desiredRatio = distance > 0 ? (clearShot ? Math.Max(0, range - 2) / distance : 0) : 0;
+             double f = Math.Clamp(desiredRatio, 0, 1);
+@@ -550,8 +550,9 @@ public static partial class Game
+     // Standard skeletons carry 10844 (MonsterQuickDodgeRunUnarmed); Statue/Mannequin skins carry 10857 (MonsterQuickDodgeRun).
+     static bool IsSkeletonDashEffect(int effect) => effect is 10844 or 10857;
+ 
+-    static bool GolemUsable(GolemState.Golem g, GolemState.Ability a) =>
+-        g.Definition.Kind == "Phantasm" ? a.Effect is 9427 or 9428
++    static bool GolemUsable(Player player, GolemState.Golem g, GolemState.Ability a) =>
++        player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true ? true
++        : g.Definition.Kind == "Phantasm" ? a.Effect is 9427 or 9428
+         : g.Definition.Kind == "Absolution" ? a.Effect is 11994 or 11995
+         : g.Definition.Kind == "VaalAbsolution" ? a.Effect is not (AscendedAbsolutionDelayedBlast or AscendedAbsolutionEmerge)
+         : g.Definition.Kind == "VaalDomination" ? a.Effect is not (AscendedDominanceSlam or AscendedDominanceCelestialSlam)
 diff --git a/Modules/Core/Game/Monster/GolemDamage.cs b/Modules/Core/Game/Monster/GolemDamage.cs
 index 9d605d2..f997400 100644
 --- a/Modules/Core/Game/Monster/GolemDamage.cs
@@ -32,7 +75,7 @@ index 9d605d2..f997400 100644
          if (emitLife)
              player.Minions.OutputQueue.Add(new([], "golem died", g.Id, g.Monster, PlayerMinions.OutputKind.Life));
 diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
-index bcbcb77..9bc1d28 100644
+index bcbcb77..fcdc8bb 100644
 --- a/Modules/Core/Game/Monster/HitSummons.cs
 +++ b/Modules/Core/Game/Monster/HitSummons.cs
 @@ -5,6 +5,8 @@ using GameServer.Core.Protocol.Login;
@@ -75,7 +118,7 @@ index bcbcb77..9bc1d28 100644
  
      static void QueueHolyArmamentLocked(Player player, uint id, SpawnedMonster monster, ushort source)
      {
-@@ -61,18 +68,26 @@ public static partial class Game
+@@ -61,23 +68,32 @@ public static partial class Game
          if (skill is null || GolemStat(skill, Stat.BaseMaxNumberOfAbsolutionSentinels) + GolemStat(skill, Stat.BaseMaxNumberOfDominatedNormalMonsters) <= 0
              || !monster.Hostile || player.PlayerLife == 0) return;
          var gem = SupportedSkill(player, source);
@@ -89,12 +132,13 @@ index bcbcb77..9bc1d28 100644
          if (pair.Value is null) return;
          bool absolution = definition.Family == "Absolution";
 +        var rule = GameEvents.ResolveHitSummonRule(player, effectId);
++        if (rule?.SuppressCapture == true && rule.HealChampionOnKillPct <= 0) return;
          bool rarityQualifies = monster.Rarity == MonsterRarity.Unique || absolution && monster.Rarity == MonsterRarity.Rare;
 -        if (rarityQualifies && random.Next(100) < GolemStat(skill,
 -                absolution ? Stat.AbsolutionBlastChanceToSummonOnHittingRareOrUniquePct : Stat.DominatingBlowChanceToSummonOnHittingUnqiuePct))
 -            player.Summons.HitSummons.Add(new(pair.Key, monster, source, gem.Effect, gem.SourceGem, false));
 -        if (monster.Rarity == MonsterRarity.Unique) return;
-+        if (rarityQualifies)
++        if (rarityQualifies && rule?.SuppressCapture != true)
 +        {
 +            bool rolled = random.Next(100) < GolemStat(skill,
 +                absolution ? Stat.AbsolutionBlastChanceToSummonOnHittingRareOrUniquePct : Stat.DominatingBlowChanceToSummonOnHittingUnqiuePct);
@@ -107,7 +151,17 @@ index bcbcb77..9bc1d28 100644
          var playerStats = PlayerStatValues(player);
          double duration = SkillDurationModifiers.Seconds(GolemStat(skill, Stat.BaseSkillEffectDuration),
              playerStats.GetValueOrDefault, n => GolemStat(skill, n));
-@@ -99,7 +114,9 @@ public static partial class Game
+         player.Summons.HitMarks[(pair.Key, source)] = new(monster, source, gem.Effect, gem.SourceGem, now + duration)
+-            { PlayerConsumesCorpse = playerConsumesCorpse };
++            { PlayerConsumesCorpse = playerConsumesCorpse, HealOnly = rule?.SuppressCapture == true };
+         player.Area.Buffs.Set(pair.Key, new(absolution ? (ushort)1868 : (ushort)107, player.Id, source,
+             U68: Buff.Seconds(duration)));
+         HitMarkedMonsters.AddOrUpdate(monster, HitMarkPresent);
+@@ -96,10 +112,31 @@ public static partial class Game
+     static void QueueMarkedDeath(Player player, uint id, SpawnedMonster monster, double now)
+     {
+         if (player.Summons.HitMarks.Count == 0) return;
++        bool healed = false;
          foreach (var (key, mark) in player.Summons.HitMarks.Where(p => p.Key.Id == id).ToArray())
          {
              player.Summons.HitMarks.Remove(key);
@@ -115,10 +169,28 @@ index bcbcb77..9bc1d28 100644
 +            if (!ReferenceEquals(mark.Monster, monster) || now >= mark.Until
 +                || monster.Rarity == MonsterRarity.Unique
 +                    && GameEvents.ResolveHitSummonRule(player, SkillsFor(player).EffectId(mark.Effect))?.AllowUnique != true) continue;
++            var rule = GameEvents.ResolveHitSummonRule(player, SkillsFor(player).EffectId(mark.Effect));
++            if (rule?.SuppressCapture == true)
++            {
++                if (!healed && rule.HealChampionOnKillPct > 0 && player.PlayerLife > 0)
++                {
++                    var champion = player.Summons.Fighters.Values.FirstOrDefault(g =>
++                        player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true
++                        && !g.Monster.Dead && g.Monster.Life > 0);
++                    if (champion is not null)
++                    {
++                        healed = true;
++                        RecoverMinionLifeLocked(player, champion,
++                            Math.Max(1L, (long)champion.Monster.MaxLife * Math.Clamp(rule.HealChampionOnKillPct, 0, 100) / 100));
++                    }
++                }
++                continue;
++            }
++            if (mark.HealOnly) continue;
              player.Summons.HitSummons.Add(new(id, monster, mark.Source, mark.Effect, mark.Gem, true)
                  { PlayerConsumesCorpse = mark.PlayerConsumesCorpse });
          }
-@@ -128,14 +145,17 @@ public static partial class Game
+@@ -128,14 +165,18 @@ public static partial class Game
          foreach (var request in pending)
          {
              var gem = SupportedSkill(player, request.Source);
@@ -136,11 +208,20 @@ index bcbcb77..9bc1d28 100644
 +                    request.ConsumeCorpse || rule?.InheritRarity == true ? request.Monster.Rarity : MonsterRarity.Normal),
              };
 -            bool livingLightning = request.Kind == LivingLightningFamily;
++            if (rule?.SuppressCapture == true) continue;
 +            if (definition is not null && rule?.Permanent == true) definition = definition with { Persistent = true };
              bool MatchesSource(SupportedGem candidate) => request.WornGrant is { } grant
                  ? candidate.WornGrant == grant
                  : candidate.SourceGem is not null && request.Gem is not null
-@@ -158,7 +178,10 @@ public static partial class Game
+@@ -146,6 +187,7 @@ public static partial class Game
+                     || request.Weapon is null && player.Area.Monsters.GetValueOrDefault(request.Target) != request.Monster
+                     || request.ConsumeCorpse && (!request.Monster.Dead || request.Monster.CorpseConsumed || request.Monster.Ailments.Shattered))
+                     return false;
++                if (request.Kind.Length == 0 && GameEvents.ResolveHitSummonRule(player, effectId)?.SuppressCapture == true) return false;
+                 var current = SupportedSkill(player, request.Source);
+                 return MatchesSource(current) && SameTriggerSource(gem, current)
+                     && (request.Kind is not ("Phantasm" or LivingLightningFamily)
+@@ -158,7 +200,10 @@ public static partial class Game
              int limit = SummonLimit(player, definition, effectiveGem);
              if (limit <= 0) continue;
              var alive = player.Summons.Fighters.Values.Where(g => g.Definition.Kind == definition.Family && !g.Monster.Dead && g.Monster.Life > 0).ToArray();
@@ -152,7 +233,7 @@ index bcbcb77..9bc1d28 100644
              {
                  var sameSource = alive.Where(g => g.Definition.Effect == gem.Effect && g.Source == request.Source).ToArray();
                  if (sameSource.Length > 0)
-@@ -175,18 +198,41 @@ public static partial class Game
+@@ -175,18 +220,41 @@ public static partial class Game
              int copies = livingLightning
                  ? Math.Clamp(GolemStat(effectiveGem.Stats, Stat.LivingLightningNumberOfMinionsToSpawn), 1, limit)
                  : 1;
@@ -180,7 +261,7 @@ index bcbcb77..9bc1d28 100644
 +                    using (ProjectileMutation(player, advance: false, phase: "raised champion replacement"))
 +                        foreach (var prior in player.Summons.Fighters.Values.Where(g =>
 +                            player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true).ToArray())
-+                            RemoveSummonLocked(player, prior, now, dies: false);
++                            RetireSummonWithDeathEffectsLocked(player, prior, now);
 +                    if (!Current()) break;
 +                }
                  uint id = await SummonFighterCore(player, request.Source, definition,
@@ -495,10 +576,22 @@ index 9262393..a924e33 100644
              if (await SummonFighter(player, old.Source, definition, aim,
                  restoredVariety: variety, restoredEquipment: equipment, replacingOld: old) != 0)
 diff --git a/Modules/Core/Game/Monster/VaalMinions.cs b/Modules/Core/Game/Monster/VaalMinions.cs
-index 752bf51..51da7b8 100644
+index 752bf51..a42d053 100644
 --- a/Modules/Core/Game/Monster/VaalMinions.cs
 +++ b/Modules/Core/Game/Monster/VaalMinions.cs
-@@ -128,28 +128,41 @@ public static partial class Game
+@@ -84,6 +84,7 @@ public static partial class Game
+         var gem = SupportedSkill(player, source);
+         string? effect = SkillsFor(player).EffectId(gem.Effect);
+         if (effect is not ("VaalAbsolution" or "VaalDomination")) return true;
++        if (GameEvents.ResolveHitSummonRule(player, effect)?.SuppressCapture == true) return false;
+         if (!VaalMinionTargetMatches(player, gem, effect == "VaalAbsolution", target)) return false;
+         var plan = VaalAscension(player, gem, target);
+         return plan.Limit > 0 && (plan.Body is not null || plan.Refresh is not null);
+@@ -125,31 +126,45 @@ public static partial class Game
+                 }
+             return true;
+         }
++        if (GameEvents.ResolveHitSummonRule(player, effect)?.SuppressCapture == true) return false;
          if (!VaalMinionTargetMatches(player, gem, effect == "VaalAbsolution", target)) return false;
          var plan = VaalAscension(player, gem, target);
          if (plan.Limit<=0) return false;
@@ -551,10 +644,10 @@ index 752bf51..51da7b8 100644
      }
  }
 diff --git a/src/GameServer.Gateway/Modding/GameEvents.cs b/src/GameServer.Gateway/Modding/GameEvents.cs
-index f0c89c1..b406877 100644
+index f0c89c1..ad5f43f 100644
 --- a/src/GameServer.Gateway/Modding/GameEvents.cs
 +++ b/src/GameServer.Gateway/Modding/GameEvents.cs
-@@ -298,6 +298,15 @@ public static class CombatActors
+@@ -298,6 +298,19 @@ public static class CombatActors
  /// <summary>A player's current chat availability (away / do-not-disturb flags and autoreply messages).</summary>
  public readonly record struct ChatAvailability(bool Afk, string AfkMessage, bool Dnd, string DndMessage);
  
@@ -565,12 +658,16 @@ index f0c89c1..b406877 100644
 +/// InheritRarity give it the enemy's modifiers and rarity; AllowUnique lets a Unique enemy be marked and raised;
 +/// Permanent gives the minion no duration.</summary>
 +public sealed record HitSummonRule(bool SameSpecies = false, bool Permanent = false, bool InheritMods = false,
-+    bool InheritRarity = false, bool AllowUnique = false);
++    bool InheritRarity = false, bool AllowUnique = false)
++{
++    public bool SuppressCapture { get; init; }
++    public int HealChampionOnKillPct { get; init; }
++}
 +
  /// <summary>Where the framework hands over to the league's code, the modules and the mods.</summary>
  public static class GameEvents
  {
-@@ -813,6 +822,25 @@ public static class GameEvents
+@@ -813,6 +826,25 @@ public static class GameEvents
          return said;
      }
  
@@ -597,7 +694,7 @@ index f0c89c1..b406877 100644
      /// <see cref="Stat.Dexterity"/>, <see cref="Stat.Intelligence"/>): return a replacement value or null to keep the
      /// character's attribute, so mods using <c>virtual_*_for_requirements</c> keep server gem checks in step.</summary>
 diff --git a/src/GameServer.Gateway/Monster/SummonCatalog.cs b/src/GameServer.Gateway/Monster/SummonCatalog.cs
-index 7f176fd..737a93d 100644
+index 7f176fd..90cbab6 100644
 --- a/src/GameServer.Gateway/Monster/SummonCatalog.cs
 +++ b/src/GameServer.Gateway/Monster/SummonCatalog.cs
 @@ -1,5 +1,6 @@
@@ -617,7 +714,15 @@ index 7f176fd..737a93d 100644
          /// <summary>The limit without its base_ prefix (the final stat the panel shows), 0 when none.</summary>
          public uint FinalLimitStat => LimitStat == 0 ? 0 : Stat.Of(Program.Stats.Name(LimitStat).Replace("base_", "", StringComparison.Ordinal));
      }
-@@ -156,7 +160,9 @@ public sealed class SummonedMinions
+@@ -141,6 +145,7 @@ public sealed class SummonedMinions
+         GameServer.Core.Protocol.Instance.Item? Gem, double Until)
+     {
+         public bool PlayerConsumesCorpse { get; init; } = true;
++        public bool HealOnly { get; init; }
+     }
+     public readonly Dictionary<(uint Id, ushort Source), HitMark> HitMarks = [];
+     public sealed record HitSummon(uint Target, SpawnedMonster Monster, ushort Source, int Effect,
+@@ -156,7 +161,9 @@ public sealed class SummonedMinions
      public (Dictionary<byte, GameServer.Core.Protocol.Instance.Item>? Equipment, uint[]? ItemIds) PresentedGuardianEquipment;
      public sealed record Saved(string Effect, ushort Source, string Variety, double Life,
          Dictionary<byte, GameServer.Core.Protocol.Instance.Item>? Equipment = null,
