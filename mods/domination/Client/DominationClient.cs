@@ -8,6 +8,9 @@ public sealed class DominationClient : IClientMod
     const string Path = "Metadata/UI/Mods/Domination/Champion.ui";
     const string Panel = "domination_champion";
     const int Rows = 12;
+    const float MaxLineWidth = 600f; // label is 624 px wide; leave 24 px for padding/rounding
+    const int MaxDisplayLines = 600;
+    const int FallbackColumns = 56;
     const uint Gold = 0xE0BC92FF;
     const uint Parchment = 0xE6D9C0FF;
     const uint Muted = 0xA89A84FF;
@@ -22,6 +25,7 @@ public sealed class DominationClient : IClientMod
     IButton? toggleButton;
     readonly ILabel?[] labels = new ILabel?[Rows];
     ChampionReport? report;
+    string[] displayLines = Array.Empty<string>();
     int page;
     float retryTimer;
     bool unloading;
@@ -38,6 +42,7 @@ public sealed class DominationClient : IClientMod
         ctx.TrackDisposable(ctx.Net.On<ChampionReport>(r => OnThread(() =>
         {
             report = r;
+            RebuildLines();
             page = 0;
             retryTimer = 0;
             Render();
@@ -139,7 +144,94 @@ public sealed class DominationClient : IClientMod
             ctx.Net.Send(message);
     }
 
-    int PageCount => Math.Max(1, ((report?.Lines.Length ?? 0) + Rows - 1) / Rows);
+    int PageCount => Math.Max(1, (displayLines.Length + Rows - 1) / Rows);
+
+    /// <summary>Wrap report lines against the real Fonts.Small metrics instead of guessing character widths.</summary>
+    void RebuildLines()
+    {
+        if (report is null)
+        {
+            displayLines = Array.Empty<string>();
+            return;
+        }
+        var sample = labels[0];
+        float probe = sample is not null ? SafeMeasure(sample, "MMMMMMMMMM") : 0f;
+        float maxWidth = sample is not null && sample.Rect.Width > 100f
+            ? Math.Min(sample.Rect.Width - 24f, MaxLineWidth)
+            : MaxLineWidth;
+        var list = new List<string>(report.Lines.Length);
+        foreach (string raw in report.Lines)
+        {
+            if (sample is not null && probe > 0f)
+                list.AddRange(WrapMeasured(raw, s => SafeMeasure(sample, s), maxWidth));
+            else
+                list.AddRange(WrapFallback(raw, FallbackColumns));
+            if (list.Count >= MaxDisplayLines) break;
+        }
+        if (list.Count > MaxDisplayLines) list.RemoveRange(MaxDisplayLines, list.Count - MaxDisplayLines);
+        displayLines = list.ToArray();
+        context?.Logger.Info($"[domination] panel {displayLines.Length} display lines (font probe {probe:0.0}px, max {maxWidth:0.0}px)");
+    }
+
+    static float SafeMeasure(ILabel label, string text)
+    {
+        try { return label.MeasureText(text).Width; }
+        catch (Exception) { return 0f; }
+    }
+
+    static IEnumerable<string> WrapMeasured(string line, Func<string, float> measure, float maxWidth)
+    {
+        if (line.Length == 0) { yield return ""; yield break; }
+        if (measure(line) <= maxWidth) { yield return line; yield break; }
+        int start = 0;
+        while (start < line.Length)
+        {
+            int lo = 1, hi = line.Length - start;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (measure(line.Substring(start, mid)) <= maxWidth) lo = mid;
+                else hi = mid - 1;
+            }
+            int end = start + lo;
+            for (int i = end - 1; i > start + 1; i--)
+            {
+                if (IsBreak(line[i])) { end = i + 1; break; }
+            }
+            yield return line[start..end].TrimEnd();
+            start = end;
+            while (start < line.Length && line[start] == ' ') start++;
+        }
+    }
+
+    static IEnumerable<string> WrapFallback(string line, int maxColumns)
+    {
+        int start = 0;
+        while (start < line.Length)
+        {
+            int width = 0, i = start, split = -1;
+            while (i < line.Length)
+            {
+                int w = CharColumns(line[i]);
+                if (width + w > maxColumns) break;
+                width += w;
+                if (IsBreak(line[i])) split = i;
+                i++;
+            }
+            if (i == line.Length)
+            {
+                yield return line[start..].TrimEnd();
+                break;
+            }
+            int end = split > start + 1 ? split + 1 : i;
+            yield return line[start..end].TrimEnd();
+            start = end;
+            while (start < line.Length && line[start] == ' ') start++;
+        }
+    }
+
+    static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')' or '）';
+    static int CharColumns(char c) => c >= 0x2E80 ? 2 : 1;
 
     void Render()
     {
@@ -156,12 +248,12 @@ public sealed class DominationClient : IClientMod
         for (int i = 0; i < Rows; i++)
         {
             int index = page * Rows + i;
-            string line = report?.Lines.ElementAtOrDefault(index) ?? "";
+            string line = displayLines.ElementAtOrDefault(index) ?? "";
             if (labels[i] is { } label)
             {
                 label.Text = line;
                 label.SetForegroundColorRgba(line.StartsWith("──", StringComparison.Ordinal) ? Gold
-                    : report is not null && index < report.Lines.Length && report.Lines[index] == "（无继承词缀）" ? Muted
+                    : line == "（无继承词缀）" || line == "（无可用技能）" ? Muted
                     : Parchment);
             }
         }
@@ -200,6 +292,7 @@ public sealed class DominationClient : IClientMod
         title = subtitle = pageLabel = null;
         toggleButton = null;
         Array.Clear(labels);
+        displayLines = Array.Empty<string>();
         retryTimer = 0;
     }
 

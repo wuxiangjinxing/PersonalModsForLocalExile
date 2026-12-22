@@ -17,7 +17,6 @@ internal static class ChampionPanel
     const string ToggleType = "ChampionToggleRequest";
     const string ReportType = "ChampionReport";
     const int MaxLines = 240;
-    const int MaxColumns = 76; // ~532 px in Fonts.Small; fits the 624 px label without native wrapping
     static long sequence;
     static Func<Player, bool>? captureEnabled;
     static Func<Player, bool?, bool>? setCapture;
@@ -112,9 +111,8 @@ internal static class ChampionPanel
             lines.AddRange(effects);
         }
 
-        var wrapped = new List<string>(lines.Count);
-        foreach (string line in lines) wrapped.AddRange(Wrap(line, MaxColumns));
-
+        // Send unwrapped lines; the LECE client measures them with the real game font (MeasureText)
+        // and wraps to the label's exact pixel width so long stats never overflow into the next row.
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer))
         {
@@ -124,44 +122,14 @@ internal static class ChampionPanel
             w.WriteString("Rarity", m.Rarity.ToString());
             w.WriteBoolean("CaptureEnabled", enabled);
             w.WriteStartArray("Lines");
-            foreach (string line in wrapped.Take(MaxLines)) w.WriteStringValue(line);
+            foreach (string line in lines.Take(MaxLines)) w.WriteStringValue(line);
             w.WriteEndArray();
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    /// <summary>Split long display lines so the client's fixed-height labels never wrap into the next row.</summary>
-    static IEnumerable<string> Wrap(string line, int maxColumns)
-    {
-        int start = 0;
-        while (start < line.Length)
-        {
-            int width = 0, i = start, split = -1;
-            while (i < line.Length)
-            {
-                int w = CharColumns(line[i]);
-                if (width + w > maxColumns) break;
-                width += w;
-                if (IsBreak(line[i])) split = i;
-                i++;
-            }
-            if (i == line.Length)
-            {
-                yield return line[start..].TrimEnd();
-                break;
-            }
-            int end = split > start + 1 ? split + 1 : i;
-            yield return line[start..end].TrimEnd();
-            start = end;
-            while (start < line.Length && line[start] == ' ') start++;
-        }
-    }
-
-    static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')';
-    static int CharColumns(char c) => c >= 0x2E80 ? 2 : 1;
-
-    /// <summary>The champion's usable skills from its combat kit (plus scripted skill ids), named from ActiveSkills.</summary>
+    /// <summary>The champion's usable skills from its combat kit (plus scripted skill ids), named from ActiveSkills.DisplayedName.</summary>
     static List<string> ChampionSkills(Player player, SpawnedMonster m)
     {
         var catalog = SkillsFor(player);
@@ -175,7 +143,7 @@ internal static class ChampionPanel
         var result = new List<string>(effects.Count);
         foreach (int effect in effects)
         {
-            string name = SkillName(catalog, effect);
+            if (SkillName(effect) is not { Length: > 0 } name) continue;
             if (m.Kit.FirstOrDefault(k => k.Effect == effect) is { CooldownSeconds: > 0 } timed)
                 name += $" (CD {timed.CooldownSeconds:0.#}s)";
             result.Add(name);
@@ -183,17 +151,15 @@ internal static class ChampionPanel
         return result;
     }
 
-    static string SkillName(SkillCatalog catalog, int effect)
+    /// <summary>Only expose skills with a localized DisplayedName; skip internal ids and raw effect numbers.</summary>
+    static string? SkillName(int effect)
     {
         var granted = ClientTables.TableOrNull("GrantedEffects");
         var active = ClientTables.TableOrNull("ActiveSkills");
         if (granted is not null && active is not null && effect >= 0 && effect < granted.Count
             && granted[effect].IntOrNull("ActiveSkill") is int a && a >= 0 && a < active.Count)
-        {
-            if (active[a].TextOrNull("DisplayedName") is { Length: > 0 } shown) return shown;
-            if (active[a].TextOrNull("Id") is { Length: > 0 } id) return id;
-        }
-        return catalog.EffectId(effect) ?? $"Effect {effect}";
+            return active[a].TextOrNull("DisplayedName") is { Length: > 0 } shown ? shown : null;
+        return null;
     }
 
     /// <summary>Human-readable affix line from its Mods.dat row and values (Stats.dat names).</summary>
