@@ -66,11 +66,25 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Core requirements
 
-Apply `core-hooks.patch` to the LocalExile source tree (it changes only
-`src/GameServer.Gateway`, `Modules/Core/Game` and the modding documentation) and rebuild
-`GameServer.Gateway.dll` and `game.dll`, then copy them to `app/` and
-`Modules/Core/Game/bin/` respectively. No client bundle or dat patch is needed; the optional
-attributes panel uses LECE (`LocalExile-ClientExtender`) and its bundled SDK.
+`mod.json` declares a dependency on `Game`, but the generic hooks this mod uses are not in
+upstream LocalExile. Apply `core-hooks.patch` to your LocalExile source tree first. The full
+patch is made against `4069a1d` (v0.9.1-beta) and touches only `src/GameServer.Gateway`,
+`Modules/Core/Game` and the modding documentation:
+
+```sh
+cd <LocalExile-source>
+git apply --check <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks.patch
+git apply <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks.patch
+```
+
+If your source tree already has an earlier version of the Domination core hooks, apply the
+incremental patches in the order listed below instead of the full patch.
+
+Then rebuild `GameServer.Gateway.dll` and `game.dll`, and copy them to
+`<LocalExile>/app/GameServer.Gateway.dll` and
+`<LocalExile>/Modules/Core/Game/bin/game.dll` respectively. No client bundle or dat patch is
+needed; the optional attributes panel uses LECE (`LocalExile-ClientExtender`) and its bundled
+SDK.
 
 ## Installing the mod
 
