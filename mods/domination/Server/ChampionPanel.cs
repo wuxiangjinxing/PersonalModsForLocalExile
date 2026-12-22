@@ -60,6 +60,8 @@ internal static class ChampionPanel
         await player.Commands!.Reply($"Champion: {m.Variety?.Name ?? "Champion"} (Lv {m.Level}, {m.Rarity}) — "
             + $"生命 {m.Life:N0}/{m.MaxLife:N0}");
         foreach (string line in affixes) await player.Commands!.Reply(line);
+        var skills = ChampionSkills(player, m);
+        if (skills.Count > 0) await player.Commands!.Reply("Skills: " + string.Join(", ", skills.Take(8)));
         await player.Commands!.Reply($"Domination capture: {(captureEnabled?.Invoke(player) == true ? "on" : "off")}.");
         await player.Commands!.Reply("Full stats: Alt+J (LECE champion panel).");
     }
@@ -77,6 +79,11 @@ internal static class ChampionPanel
         foreach (var affix in champion.InheritedMods.Affixes)
             lines.Add(DescribeAffix(affix));
         if (lines.Count == 1) lines.Add("（无继承词缀）");
+
+        var skills = ChampionSkills(player, m);
+        lines.Add("── 技能 · Skills ──");
+        if (skills.Count > 0) lines.AddRange(skills);
+        else lines.Add("（无可用技能）");
 
         lines.Add("── 战斗属性 · Combat ──");
         lines.Add($"生命 {m.Life:N0} / {m.MaxLife:N0}");
@@ -153,6 +160,41 @@ internal static class ChampionPanel
 
     static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')';
     static int CharColumns(char c) => c >= 0x2E80 ? 2 : 1;
+
+    /// <summary>The champion's usable skills from its combat kit (plus scripted skill ids), named from ActiveSkills.</summary>
+    static List<string> ChampionSkills(Player player, SpawnedMonster m)
+    {
+        var catalog = SkillsFor(player);
+        var effects = new List<int>();
+        void Add(int effect) { if (effect >= 0 && !effects.Contains(effect)) effects.Add(effect); }
+        foreach (var entry in m.Kit) Add(entry.Effect);
+        if (m.KitSource is { Effect: >= 0 }) Add(m.KitSource.Effect);
+        foreach (var (effect, _) in m.SkillIds) Add(effect);
+        if (effects.Count == 0 && m.Variety is { } variety)
+            foreach (int effect in BossKits.Effects(catalog, variety, forSummon: true)) Add(effect);
+        var result = new List<string>(effects.Count);
+        foreach (int effect in effects)
+        {
+            string name = SkillName(catalog, effect);
+            if (m.Kit.FirstOrDefault(k => k.Effect == effect) is { CooldownSeconds: > 0 } timed)
+                name += $" (CD {timed.CooldownSeconds:0.#}s)";
+            result.Add(name);
+        }
+        return result;
+    }
+
+    static string SkillName(SkillCatalog catalog, int effect)
+    {
+        var granted = ClientTables.TableOrNull("GrantedEffects");
+        var active = ClientTables.TableOrNull("ActiveSkills");
+        if (granted is not null && active is not null && effect >= 0 && effect < granted.Count
+            && granted[effect].IntOrNull("ActiveSkill") is int a && a >= 0 && a < active.Count)
+        {
+            if (active[a].TextOrNull("DisplayedName") is { Length: > 0 } shown) return shown;
+            if (active[a].TextOrNull("Id") is { Length: > 0 } id) return id;
+        }
+        return catalog.EffectId(effect) ?? $"Effect {effect}";
+    }
 
     /// <summary>Human-readable affix line from its Mods.dat row and values (Stats.dat names).</summary>
     static string DescribeAffix(ItemMod mod)

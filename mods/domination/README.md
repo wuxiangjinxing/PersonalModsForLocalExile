@@ -13,8 +13,10 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
 - **Class:** only a Scion gets this rule; every other class keeps the game's original
   Dominating Blow / Absolution behaviour.
 - **Same species:** the minion uses the slain enemy's monster type and appearance.
-- **Inheritance:** it keeps the enemy's monster modifiers, name modifiers and rarity
-  (Unique enemies can be marked and raised too).
+- **Inheritance:** it keeps the enemy's combat monster modifiers, name modifiers and rarity
+  (Unique enemies can be marked and raised too). Enemy-only reward stats — item drops,
+  experience, flask charge grants and loot modifiers — are stripped at capture time so the
+  champion only inherits stats that matter in combat.
 - **Permanent:** the minion has no duration and is saved across area changes and relogs.
 - **Level:** the raised minion keeps the defeated enemy's level (a level-1 monster in a
   level-1 area does not rise as a level-12/28 minion).
@@ -28,7 +30,8 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   survives area changes and relogs while waiting.
 - **HUD:** the champion is published as an owned minion in the top-left minion roster.
 - **Champion attributes panel:** with the LECE client half installed, press **Alt+J** to open
-  the in-game panel showing the champion's name, level, rarity, inherited affixes, current
+  the in-game panel showing the champion's name, level, rarity, inherited affixes, the skills
+  it can use (with cooldowns where applicable), current
   life/energy shield, attack/cast/movement speed, resistances, physical reduction, hidden
   scaling, shrine buffs and every non-zero inherited stat. Long attribute lines are wrapped at
   punctuation/word boundaries before being sent so fixed-height rows never overlap. The panel
@@ -54,7 +57,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.1, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.2.2, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.
@@ -149,4 +152,18 @@ stat snapshot. Individual effects require in-game verification.
 For an already patched source tree, apply
 [`map-mod-inheritance.patch`](map-mod-inheritance.patch) after
 `shrine-inheritance.patch`, then rebuild both core DLLs. The full core patch
+includes this change.
+
+### Enemy-only stat filtering
+
+A captured champion never dies for loot or experience, so reward-only stats
+(drop quantity/rarity, experience, flask charge grants, loot modifiers, etc.)
+are removed from the inherited mods and effects at capture time; mixed mods
+keep their combat stat slots. The champion's usable skills are shown in the
+Alt+J panel and `/champion` chat summary. Existing champions must be captured
+again to drop previously inherited reward stats.
+
+For an already patched source tree, apply
+[`enemy-only-stats.patch`](enemy-only-stats.patch) after
+`map-mod-inheritance.patch`, then rebuild both core DLLs. The full core patch
 includes this change.

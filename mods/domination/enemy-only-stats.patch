@@ -1,0 +1,90 @@
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+index dd30ba4..8b9dfe7 100644
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -235,6 +235,10 @@ public static partial class Game
+                 var existing = inheritedRows.Select(m => m.Hash).ToHashSet();
+                 inheritedRows = inheritedRows.Concat(request.Monster.Mods.SpeciesFixedMods.Where(m => existing.Add(m.Hash)));
+             }
++            // A raised champion never dies for loot or experience: strip reward-only stats from the inherited rows
++            // first so both the client's object magic properties and the resulting effects stay combat-only.
++            if (rule?.FilterEnemyOnlyMods == true)
++                inheritedRows = inheritedRows.Select(StripRewardStats).Where(m => m.Values.Any(v => v != 0));
+             var inheritedMods = inheritMods
+                 ? MonsterModRolls.Create(inheritedRows.ToArray(),
+                     request.Monster.Mods.NameWords, request.Monster.Rarity,
+@@ -317,6 +321,15 @@ public static partial class Game
+                 }
+                 inheritedMods = inheritedMods with { Effects = effects, ShrineBuffRows = shrineRows.ToArray() };
+             }
++            // Create(), map grants and shrines can add reward stats of their own (e.g. the rarity experience bonus).
++            // Remove them after all sources are merged so only combat stats remain on the champion.
++            if (rule?.FilterEnemyOnlyMods == true && inheritedMods is not null)
++                inheritedMods = inheritedMods with
++                {
++                    Effects = new MonsterModEffects(inheritedMods.Effects.Stats
++                        .Where(p => p.Value != 0 && !IsEnemyOnlyStat(p.Key))
++                        .ToDictionary(p => p.Key, p => p.Value))
++                };
+             MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;
+             MonsterCatalog.Variety? species = rule?.SameSpecies == true ? request.Monster.Variety : null;
+             // A Scion's same-species raise keeps the defeated enemy's own level: a level-1 monster must not rise as a
+@@ -350,6 +363,44 @@ public static partial class Game
+         }
+     }
+ 
++    /// <summary>Zero value slots backed by enemy-only reward stats; mixed mods keep their combat slots.</summary>
++    static ItemMod StripRewardStats(ItemMod mod)
++    {
++        if (Program.Items.Mods.ByHash(mod.Hash) is not { } row) return mod;
++        int[] values = mod.Values.ToArray();
++        bool changed = false;
++        for (int i = 0; i < values.Length && i < row.Stats.Count; i++)
++            if (values[i] != 0 && IsEnemyOnlyStat(row.Stats[i].Id))
++            {
++                values[i] = 0;
++                changed = true;
++            }
++        return changed ? mod with { Values = values } : mod;
++    }
++
++    /// <summary>Stats that only matter on a monster the player kills (drops, experience, flask charges, loot mods).</summary>
++    static bool IsEnemyOnlyStat(uint stat)
++    {
++        string name = Program.Stats.Name(stat);
++        if (name.Length == 0) return false;
++        return name.Contains("drop", StringComparison.Ordinal)
++            && !name.Contains("drop_tar", StringComparison.Ordinal)
++            && !name.Contains("drop_ground", StringComparison.Ordinal)
++            || name.Contains("experience", StringComparison.Ordinal)
++                && !name.Contains("experience_loss_on_death", StringComparison.Ordinal)
++                && !name.Contains("no_experience_monsters", StringComparison.Ordinal)
++            || name.Contains("flask_charge", StringComparison.Ordinal)
++            || name.Contains("loot", StringComparison.Ordinal)
++            || name.Contains("soul_eater", StringComparison.Ordinal)
++            || name.Contains("tre_+", StringComparison.Ordinal)
++            || name.Contains("item_rarity_+", StringComparison.Ordinal)
++            || name.Contains("item_quantity_+", StringComparison.Ordinal)
++            || name.Contains("gold", StringComparison.Ordinal)
++            || name.Contains("scarab", StringComparison.Ordinal)
++            || name.Contains("currency", StringComparison.Ordinal)
++            || name.Contains("divination_card", StringComparison.Ordinal);
++    }
++
+     static void ConsumeHitSummonCorpseLocked(Player player, SummonedMinions.HitSummon request, bool removedByRaise = false)
+     {
+         ConsumeSummonCorpseLocked(player, request.Monster, request.PlayerConsumesCorpse);
+diff --git a/src/GameServer.Gateway/Modding/GameEvents.cs b/src/GameServer.Gateway/Modding/GameEvents.cs
+index ad5f43f..6f63436 100644
+--- a/src/GameServer.Gateway/Modding/GameEvents.cs
++++ b/src/GameServer.Gateway/Modding/GameEvents.cs
+@@ -309,6 +309,9 @@ public sealed record HitSummonRule(bool SameSpecies = false, bool Permanent = fa
+ {
+     public bool SuppressCapture { get; init; }
+     public int HealChampionOnKillPct { get; init; }
++    /// <summary>Drops enemy-only reward stats (item drops, experience, flask charges, loot modifiers) from the
++    /// inherited mods, so a raised champion keeps only stats that matter in combat.</summary>
++    public bool FilterEnemyOnlyMods { get; init; }
+ }
+ 
+ /// <summary>Where the framework hands over to the league's code, the modules and the mods.</summary>

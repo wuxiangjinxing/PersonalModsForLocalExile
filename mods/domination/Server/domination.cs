@@ -10,7 +10,11 @@ public sealed class DominationMod : IMod
 {
     const int ScionRow = 2;
     const string SaveKey = "domination.capture";
-    static readonly HitSummonRule CaptureRule = new(SameSpecies: true, Permanent: true, InheritMods: true, InheritRarity: true, AllowUnique: true);
+    static readonly HitSummonRule CaptureRule = new(SameSpecies: true, Permanent: true, InheritMods: true, InheritRarity: true, AllowUnique: true)
+    {
+        // Enemy-only reward modifiers (drops, experience, flask charges) are stripped from the raised champion.
+        FilterEnemyOnlyMods = true
+    };
     static readonly HitSummonRule PausedRule = new(AllowUnique: true) { SuppressCapture = true, HealChampionOnKillPct = 10 };
     sealed class CaptureState(bool enabled)
     {
