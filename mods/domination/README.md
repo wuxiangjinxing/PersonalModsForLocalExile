@@ -26,6 +26,12 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   after **15 seconds** with its original species, rarity, modifiers and level; it also
   survives area changes and relogs while waiting.
 - **HUD:** the champion is published as an owned minion in the top-left minion roster.
+- **Champion attributes panel:** with the LECE client half installed, press **Alt+J** to open
+  the in-game panel showing the champion's name, level, rarity, inherited affixes, current
+  life/energy shield, attack/cast/movement speed, resistances, physical reduction, hidden
+  scaling, shrine buffs and every non-zero inherited stat. The panel has Previous/Next paging,
+  Refresh, and Close; it reloads on area change and reconnects. `/champion` prints a short
+  summary in chat and reminds you of the hotkey.
 - **Capture switch:** Scions can use `/domination on`, `/domination off`,
   `/domination status`, or `/domination` to toggle. The setting is saved per
   character and defaults to on. While off, existing champions keep fighting and
@@ -34,7 +40,8 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   skill, the existing living champion recovers 10% of its maximum life, subject to
   normal recovery restrictions. Each enemy triggers recovery at most once per player.
   No champion is created if none is alive. Marks created while off cannot capture
-  an enemy after switching back on. Vaal ascension is also blocked while off.
+  an enemy after switching back on. Vaal ascension of an eligible existing champion
+  remains available while capture is off.
 
 The mod registers a capture rule through `GameEvents.HitSummonRules` and a
 character chat command. The generic core hooks
@@ -43,8 +50,15 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.1.0, `kind: script`, depends `Game`).
-- `Server/domination.cs` — the mod script.
+- `mod.json` — mod manifest (id `domination`, version 2.2.0, `kind: script`, depends `Game`,
+  optional `nativeClient` describing the LECE plugin).
+- `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
+  into both the server scripts and `domination.Client.dll`.
+- `Server/domination.cs` — the mod script (capture rule and `/domination` command).
+- `Server/ChampionPanel.cs` — the LECE `HostRuleset 0xA0` bridge that answers champion reports
+  and `/champion`.
+- `Client/DominationClient.cs` + `Client/Domination.Client.csproj` + `Client/Directory.Build.props`
+  — the LECE client plugin that draws the Alt+J panel.
 - `core-hooks.patch` — diff of the core changes in LocalExile-source (base
   `4069a1d2c9633117458759676ef5ed8f7b8a3d65` / v0.9.1-beta) required by this mod.
 
@@ -53,9 +67,66 @@ in [`core-hooks.patch`](core-hooks.patch).
 Apply `core-hooks.patch` to the LocalExile source tree (it changes only
 ``src/GameServer.Gateway`, `Modules/Core/Game` and the modding documentation) and rebuild
 `GameServer.Gateway.dll` and `game.dll`, then copy them to `app/` and
-`Modules/Core/Game/bin/` respectively. No client data, bundle or client mod is needed.
+`Modules/Core/Game/bin/` respectively. No client bundle or dat patch is needed; the optional
+attributes panel uses LECE (`LocalExile-ClientExtender`) and its bundled SDK.
 
 ## Installing the mod
 
 Copy this folder to `<LocalExile>/Mods/Binaries/domination/` and restart the Gateway
 (or run `/mod_reload domination`). No settings file is required.
+
+For the **Alt+J champion attributes panel** (optional, requires LECE 1.7.0+ in the client):
+build `Client/Domination.Client.csproj` (it outputs `domination.Client.dll` and a copy of
+`mod.json` into `<LocalExile>/Client/Mods/domination/`), enable `domination` in the client's
+LECE mod list, and restart the client. The server half works without the client plugin;
+`/champion` remains available as a chat fallback.
+
+### Experimental species modifier inheritance
+
+The full core patch includes the species modifier change. For a source tree that
+already has the previous Domination core patch, apply
+[`species-inheritance.patch`](species-inheritance.patch) instead. Rebuild
+`GameServer.Gateway.dll` and `game.dll` after applying it.
+
+This retains the rolled passive species and area-tier modifiers separately from
+map and encounter effects. A same-species capture in the endgame tier inherits
+those retained rolls. Campaign captures retain their previous behaviour.
+Previously saved monsters without the new data may need to be spawned again.
+
+### Map boss scaling snapshot
+
+Same-species captures of map bosses retain the hidden life and damage scaling
+from the boss at capture time. The snapshot is saved with the champion and
+is reused on reform and area changes. Other map, shrine and encounter bonuses
+are not retained. Existing champions must be captured again to obtain it.
+
+For a source tree with the previous core patch already applied, apply
+[`map-boss-snapshot.patch`](map-boss-snapshot.patch) after the species
+inheritance patch. The full core patch includes both changes. Rebuild and
+deploy both core DLLs as described above.
+
+### Shrine inheritance
+
+Same-species captures retain the monster shrine buff stats recorded on the
+captured enemy. These are saved with the champion. Existing champions need to
+be captured again. Special shrine daemons and invulnerability are outside the
+supported monster shrine pool.
+
+For an already patched source tree, apply
+[`shrine-inheritance.patch`](shrine-inheritance.patch) after
+`map-boss-snapshot.patch`, then rebuild both core DLLs. The full core patch
+includes this change. Shrine visuals and individual stat effects require
+in-game verification.
+
+### Map combat modifier inheritance
+
+Same-species captures snapshot supported combat stats granted by the current
+map, including explicit boss bonuses where applicable. These are retained
+with the champion. Loot bonuses and special encounter mechanics are excluded.
+Some map mechanics use separate runtime systems and are not covered by this
+stat snapshot. Individual effects require in-game verification.
+
+For an already patched source tree, apply
+[`map-mod-inheritance.patch`](map-mod-inheritance.patch) after
+`shrine-inheritance.patch`, then rebuild both core DLLs. The full core patch
+includes this change.

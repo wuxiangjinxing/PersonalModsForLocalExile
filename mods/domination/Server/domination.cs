@@ -28,9 +28,10 @@ public sealed class DominationMod : IMod
 
     public void Load(IModContext mod)
     {
+        ChampionPanel.Register(mod.Manifest.Id);
         GameEvents.HitSummonRules.Add(mod.Manifest.Id, (player, effect) =>
             player.Character.ClassRow == ScionRow && IsDominationSkill(effect)
-                ? State(player).Enabled ? CaptureRule : PausedRule
+                ? (effect is "VaalDomination" or "VaalAbsolution" || State(player).Enabled ? CaptureRule : PausedRule)
                 : null);
         GameEvents.Command(mod.Manifest.Id, "domination", "/domination [on|off|status|toggle]", Command);
     }

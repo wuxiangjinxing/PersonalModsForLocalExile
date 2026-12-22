@@ -11,10 +11,19 @@ index a5850c9..c6c46d0 100644
  | `PlayerDamageOverTime` | a typed damage tick reaches the player's resources. Amounts include mitigation and precede energy shield and life allocation | |
  | `MonsterHitDealt` | a hit is applied to a monster (under the combat lock). `Damage` is the post-mitigation hit total before life/ES clamping, `LifeLost`/`ShieldLost` are actual resources removed, `Physical`/`Fire`/`Cold`/`Lightning`/`Chaos` apportion `Damage` when typed, and `Critical`/`DirectPlayerHit`/`KillingBlow`/`Reflected` classify the hit | |
 diff --git a/Modules/Core/Game/Monster/GolemCombat.cs b/Modules/Core/Game/Monster/GolemCombat.cs
-index afcd1df..cf65da2 100644
 --- a/Modules/Core/Game/Monster/GolemCombat.cs
 +++ b/Modules/Core/Game/Monster/GolemCombat.cs
-@@ -471,7 +471,7 @@ public static partial class Game
+@@ -176,7 +176,8 @@
+         var inheritedShield = NecromanticShieldStats(player, g.Player);
+         double regen = (g.Definition.IsGolem ? g.Definition.Kind == "Stone" ? .02 : .01 : 0) +
+             (Player(Stat.MinionLifeRegenerationRatePerMinutePct) + Own(Stat.MinionLifeRegenerationRatePerMinutePct)
+-                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct) + BannerAllyRegeneration(player, m, now)
++                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct)
++                + g.InheritedMods.Effects[Stat.LifeRegenerationRatePerMinutePct] + BannerAllyRegeneration(player, m, now)
+                 + (inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) ?? 0)
+                 + (MonsterOnLowLife(m)
+                     ? inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePctWhenOnLowLife) ?? 0 : 0)
+@@ -471,7 +472,7 @@
          int targetRadius = Math.Max(0, LivingCollision.Size(target.M));
          if (spectre && distance > (m.Variety?.AttackRange ?? 8) + targetRadius
              && g.Abilities.FirstOrDefault(a => a.Effect == SpectrePhaseRun && GolemReady(g, a, now)
@@ -23,7 +32,7 @@ index afcd1df..cf65da2 100644
          {
              GolemReserveLocked(player, g, phaseRun, 0, null, here, now);
              return;
-@@ -486,7 +486,7 @@ public static partial class Game
+@@ -486,7 +487,7 @@
                  || spectre && SpectreUtilityAction(a.Effect) || AscendedSentinelTrigger(a.Effect))
                  && (!AscendedDominanceTeleport(a.Effect)
                      || distance > GolemStat(a.Stats, Stat.TeleportAdditionalDistanceBetweenSelfAndTarget) + targetRadius)
@@ -32,7 +41,7 @@ index afcd1df..cf65da2 100644
                  && (a.Effect != CannibalCremation || cremationCorpse.Value is not null)
                  && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance) && SpectreCanSpendLife(g, a))
                  && (a.Effect == CannibalCremation || distance <= a.Attack.Range + LivingCollision.Size(target.M)
-@@ -520,7 +520,7 @@ public static partial class Game
+@@ -520,7 +521,7 @@
                  if (Dist(owner, retreat) <= ownerRange) GolemMoveLocked(player, g, retreat, now);
                  return;
              }
@@ -41,7 +50,7 @@ index afcd1df..cf65da2 100644
                  && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance))).Select(a => a.Attack.Range).DefaultIfEmpty(8).Min();
              double desiredRatio = distance > 0 ? (clearShot ? Math.Max(0, range - 2) / distance : 0) : 0;
              double f = Math.Clamp(desiredRatio, 0, 1);
-@@ -550,8 +550,9 @@ public static partial class Game
+@@ -550,8 +551,9 @@
      // Standard skeletons carry 10844 (MonsterQuickDodgeRunUnarmed); Statue/Mannequin skins carry 10857 (MonsterQuickDodgeRun).
      static bool IsSkeletonDashEffect(int effect) => effect is 10844 or 10857;
  
@@ -53,6 +62,33 @@ index afcd1df..cf65da2 100644
          : g.Definition.Kind == "Absolution" ? a.Effect is 11994 or 11995
          : g.Definition.Kind == "VaalAbsolution" ? a.Effect is not (AscendedAbsolutionDelayedBlast or AscendedAbsolutionEmerge)
          : g.Definition.Kind == "VaalDomination" ? a.Effect is not (AscendedDominanceSlam or AscendedDominanceCelestialSlam)
+@@ -1495,6 +1497,9 @@
+         return MinionHazardDamage(player, g, now, intrinsicDamagePerSecond, area);
+     }
+ 
++    static double CapturedMapBossDamageFactor(GolemState.Golem g) =>
++        Math.Max(0, 1 + g.InheritedMods.Effects[MonsterModCatalog.MapHiddenDamageStat] / 100d);
++
+     static (double DamagePerSecond, double UnitDamagePerSecond, int NormalDamageIncrease) MinionHazardDamage(
+         Player player, GolemState.Golem g, double now, double intrinsicDamagePerSecond, bool area,
+         IReadOnlyDictionary<uint, int>? ownerStats = null)
+@@ -1512,6 +1517,7 @@
+             * HeraldLifeReservationDamageMore(player, HeraldAuraForMinion(player, g), ownerStats)
+             * (g.Monster is { } self && MonsterOnLowLife(self) ? Math.Max(0, 1 + GolemStat(ownerStats, Stat.MinionDamagePlusPctFinalWhileOnLowLifeFromCatarinaBloodline) / 100d) : 1);
+         double increasedMultiplier = Math.Max(0, 1 + normalIncrease / 100.0);
++        more *= CapturedMapBossDamageFactor(g);
+         double factor = increasedMultiplier * more;
+         return (intrinsicDamagePerSecond * factor,
+             intrinsicDamagePerSecond * more, normalIncrease);
+@@ -1661,7 +1667,7 @@
+         double doedre = currentPlayer.TryGetValue(Stat.DoedreAuraDamagePlusPctFinal, out int penalty)
+             ? Math.Max(0, 1 + penalty / 100d) : DoedreSewers.MinionDamageFactor(player);
+         double ailmentFactor = doedre * MinionTacticsDamage(player, g, id, target, now)
+-            * MapMinionDamageFactor(player) * deliveryMore;
++            * MapMinionDamageFactor(player) * deliveryMore * CapturedMapBossDamageFactor(g);
+         bool chilled = target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0;
+         bool fullLife = MonsterOnFullLife(g.Monster);
+         bool controlledBlaze = supported.Stats.ContainsKey(Stat.SupportRecentIgnitesDamagePerRecentIgnitePlusPctFinal)
 diff --git a/Modules/Core/Game/Monster/GolemDamage.cs b/Modules/Core/Game/Monster/GolemDamage.cs
 index 9d605d2..f997400 100644
 --- a/Modules/Core/Game/Monster/GolemDamage.cs
@@ -75,10 +111,9 @@ index 9d605d2..f997400 100644
          if (emitLife)
              player.Minions.OutputQueue.Add(new([], "golem died", g.Id, g.Monster, PlayerMinions.OutputKind.Life));
 diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
-index bcbcb77..fcdc8bb 100644
 --- a/Modules/Core/Game/Monster/HitSummons.cs
 +++ b/Modules/Core/Game/Monster/HitSummons.cs
-@@ -5,6 +5,8 @@ using GameServer.Core.Protocol.Login;
+@@ -5,6 +5,8 @@
  public static partial class Game
  {
      sealed record HolyArmamentTarget(uint Id, SpawnedMonster Monster);
@@ -87,13 +122,12 @@ index bcbcb77..fcdc8bb 100644
      static readonly RuleTable<Player, Dictionary<ushort, HolyArmamentTarget>> HolyArmamentTargets = new();
      static readonly RuleTable<SpawnedMonster, object> HitMarkedMonsters = new();
      static readonly RuleTable<GameArea, object> IndexedHitMarkAreas = new();
-@@ -30,16 +32,21 @@ public static partial class Game
+@@ -30,16 +32,21 @@
      static bool IsAbsolutionHitSpell(Player player, int effect) =>
          SkillsFor(player).EffectId(effect) is "Absolution" or "AbsolutionAltX";
  
 -    static SummonCatalog.Definition? HitSummonDefinition(string? effect, MonsterRarity rarity = MonsterRarity.Normal) => effect switch
-+    static SummonCatalog.Definition? HitSummonDefinition(string? effect, MonsterRarity rarity = MonsterRarity.Normal)
-     {
+-    {
 -        "Absolution" or "AbsolutionAltX" => new(effect, "Absolution", "Metadata/Monsters/TemplarJudge/AbsolutionTemplarJudge",
 -            Stat.BaseMaxNumberOfAbsolutionSentinels, 0),
 -        "DominatingBlow" or "DominatingBlowAltX" => new(effect, "Dominating" + rarity,
@@ -102,6 +136,8 @@ index bcbcb77..fcdc8bb 100644
 -            Stat.BaseHolyStrikeMaximumNumberOfAnimatedWeapons, Stat.HolyStrikeMaximumNumberOfAnimatedWeapons, Targetable: false),
 -        _ => null,
 -    };
++    static SummonCatalog.Definition? HitSummonDefinition(string? effect, MonsterRarity rarity = MonsterRarity.Normal)
++    {
 +        // A dominated Unique shares the Rare family: there is no unique dominated-monster limit stat.
 +        var tier = rarity == MonsterRarity.Unique ? MonsterRarity.Rare : rarity;
 +        return effect switch
@@ -118,7 +154,7 @@ index bcbcb77..fcdc8bb 100644
  
      static void QueueHolyArmamentLocked(Player player, uint id, SpawnedMonster monster, ushort source)
      {
-@@ -61,23 +68,32 @@ public static partial class Game
+@@ -61,23 +68,32 @@
          if (skill is null || GolemStat(skill, Stat.BaseMaxNumberOfAbsolutionSentinels) + GolemStat(skill, Stat.BaseMaxNumberOfDominatedNormalMonsters) <= 0
              || !monster.Hostile || player.PlayerLife == 0) return;
          var gem = SupportedSkill(player, source);
@@ -157,7 +193,7 @@ index bcbcb77..fcdc8bb 100644
          player.Area.Buffs.Set(pair.Key, new(absolution ? (ushort)1868 : (ushort)107, player.Id, source,
              U68: Buff.Seconds(duration)));
          HitMarkedMonsters.AddOrUpdate(monster, HitMarkPresent);
-@@ -96,10 +112,31 @@ public static partial class Game
+@@ -96,10 +112,31 @@
      static void QueueMarkedDeath(Player player, uint id, SpawnedMonster monster, double now)
      {
          if (player.Summons.HitMarks.Count == 0) return;
@@ -190,7 +226,7 @@ index bcbcb77..fcdc8bb 100644
              player.Summons.HitSummons.Add(new(id, monster, mark.Source, mark.Effect, mark.Gem, true)
                  { PlayerConsumesCorpse = mark.PlayerConsumesCorpse });
          }
-@@ -128,14 +165,18 @@ public static partial class Game
+@@ -128,14 +165,18 @@
          foreach (var request in pending)
          {
              var gem = SupportedSkill(player, request.Source);
@@ -213,7 +249,7 @@ index bcbcb77..fcdc8bb 100644
              bool MatchesSource(SupportedGem candidate) => request.WornGrant is { } grant
                  ? candidate.WornGrant == grant
                  : candidate.SourceGem is not null && request.Gem is not null
-@@ -146,6 +187,7 @@ public static partial class Game
+@@ -146,6 +187,7 @@
                      || request.Weapon is null && player.Area.Monsters.GetValueOrDefault(request.Target) != request.Monster
                      || request.ConsumeCorpse && (!request.Monster.Dead || request.Monster.CorpseConsumed || request.Monster.Ailments.Shattered))
                      return false;
@@ -221,7 +257,7 @@ index bcbcb77..fcdc8bb 100644
                  var current = SupportedSkill(player, request.Source);
                  return MatchesSource(current) && SameTriggerSource(gem, current)
                      && (request.Kind is not ("Phantasm" or LivingLightningFamily)
-@@ -158,7 +200,10 @@ public static partial class Game
+@@ -158,7 +200,10 @@
              int limit = SummonLimit(player, definition, effectiveGem);
              if (limit <= 0) continue;
              var alive = player.Summons.Fighters.Values.Where(g => g.Definition.Kind == definition.Family && !g.Monster.Dead && g.Monster.Life > 0).ToArray();
@@ -233,7 +269,7 @@ index bcbcb77..fcdc8bb 100644
              {
                  var sameSource = alive.Where(g => g.Definition.Effect == gem.Effect && g.Source == request.Source).ToArray();
                  if (sameSource.Length > 0)
-@@ -175,18 +220,41 @@ public static partial class Game
+@@ -175,18 +220,129 @@
              int copies = livingLightning
                  ? Math.Clamp(GolemStat(effectiveGem.Stats, Stat.LivingLightningNumberOfMinionsToSpawn), 1, limit)
                  : 1;
@@ -242,10 +278,98 @@ index bcbcb77..fcdc8bb 100644
 +            // modifiers of a consumed corpse.
 +            bool inheritMods = rule?.InheritMods == true || dominating && request.ConsumeCorpse;
 +            bool inheritRarity = rule?.InheritRarity == true || dominating && request.ConsumeCorpse;
++            // Species stats are applied separately when the hostile spawns. Keep their original rolls
++            // for a same-species raise, without copying map, shrine or encounter effects.
++            IEnumerable<ItemMod> inheritedRows = rule?.InheritMods == true
++                ? request.Monster.Mods.Mods : request.Monster.Mods.Affixes;
++            if (rule?.SameSpecies == true && rule.InheritMods && request.Monster.Mods.SpeciesFixedMods.Count > 0
++                && Monsters.AreaTier(player.Layout.Id, player.Layout.Hash, MapDevices.IsMapArea(player.Layout.Hash)) >= 3)
++            {
++                var existing = inheritedRows.Select(m => m.Hash).ToHashSet();
++                inheritedRows = inheritedRows.Concat(request.Monster.Mods.SpeciesFixedMods.Where(m => existing.Add(m.Hash)));
++            }
 +            var inheritedMods = inheritMods
-+                ? MonsterModRolls.Create((rule?.InheritMods == true ? request.Monster.Mods.Mods : request.Monster.Mods.Affixes).ToArray(),
++                ? MonsterModRolls.Create(inheritedRows.ToArray(),
 +                    request.Monster.Mods.NameWords, request.Monster.Rarity,
 +                    Math.Clamp(SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level), 1, 100)) : null;
++            // Snapshot only the actual map-boss scaling, excluding other map and encounter effects.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty"))
++            {
++                var source = request.Monster.Mods.Effects;
++                var effects = inheritedMods.Effects;
++                foreach (uint stat in new[] { MonsterModCatalog.MapHiddenLifeStat, MonsterModCatalog.MapHiddenDamageStat })
++                    effects = effects.Plus(stat, source[stat] - effects[stat]);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
++            // Map effects are separate from the monster's rolled mods. Reconstruct the same
++            // map grants used at hostile spawn, retaining only combat stats for the champion.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapMods") && MapModsOf(player) is { } captureMap)
++            {
++                var mapStats = MapMonsterEffects(captureMap, LeagueFor(player));
++                bool bossMapGrant = request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty")
++                    || request.Monster.Rarity == MonsterRarity.Unique
++                    && captureMap.Get(Stat.MapPacksAreMechanicalTotems) > 0
++                    && !MapDevices.IsMapArea(player.Layout.Hash)
++                    && request.Monster.Variety is { } capturedVariety
++                    && Packs.For(player.Layout.Id)?.Bosses.Contains(capturedVariety.Row) == true;
++                if (bossMapGrant)
++                    foreach (var (stat, value) in MapBossEffects(captureMap))
++                        mapStats[stat] = ActorScale.Saturate((long)mapStats.GetValueOrDefault(stat) + value);
++                int regen = request.Monster.Rarity switch
++                {
++                    MonsterRarity.Normal => captureMap.Get(Stat.MapNormalMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Magic => captureMap.Get(Stat.MapMagicMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Rare => captureMap.Get(Stat.MapRareMonsterLifeRegenerationRatePerMinutePct),
++                    _ => 0
++                };
++                mapStats[Stat.LifeRegenerationRatePerMinutePct] =
++                    ActorScale.Saturate((long)mapStats.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) + regen);
++                HashSet<uint> combatStats =
++                [
++                    Stat.MaximumLifePlusPct, Stat.DamagePlusPct, Stat.AttackSpeedPlusPct, Stat.BaseCastSpeedPlusPct,
++                    Stat.AttackAndCastSpeedPlusPct, Stat.BaseMovementVelocityPlusPct, Stat.BaseSkillAreaOfEffectPlusPct,
++                    Stat.LifeRegenerationRatePerMinutePct, Stat.BaseLifeRegenerationRatePerMinute,
++                    Stat.BaseAdditionalPhysicalDamageReductionPct, Stat.MaximumLifePctToAddAsMaximumEnergyShield,
++                    Stat.MonsterBaseBlockPct, Stat.BaseSpellBlockPct, Stat.BaseSpellSuppressionChancePct,
++                    Stat.BaseResistAllElementsPct, Stat.BaseFireDamageResistancePct, Stat.BaseColdDamageResistancePct,
++                    Stat.BaseLightningDamageResistancePct, Stat.BaseChaosDamageResistancePct,
++                    Stat.PhysicalDamagePctToAddAsFire, Stat.PhysicalDamagePctToAddAsCold,
++                    Stat.PhysicalDamagePctToAddAsLightning, Stat.PhysicalDamagePctToAddAsChaos,
++                    Stat.CriticalStrikeChancePlusPct, Stat.BaseCriticalStrikeMultiplierPlus, Stat.AccuracyRatingPlusPct,
++                    Stat.NumberOfChains, Stat.NumberOfAdditionalProjectiles, Stat.AlwaysPierce,
++                    Stat.BaseChanceToPoisonOnHitPct, Stat.BaseChanceToIgnitePct, Stat.BaseChanceToFreezePct,
++                    Stat.BaseChanceToShockPct, Stat.AllDamageCanPoison, Stat.AllDamageCanIgnite,
++                    Stat.AllDamageCanFreeze, Stat.AllDamageCanShock, Stat.AlwaysIgnite,
++                    Stat.DamagePlusPctWhenOnLowLife, Stat.AttackSpeedPlusPctWhenOnLowLife,
++                    Stat.CastSpeedPlusPctWhenOnLowLife, Stat.MovementVelocityPlusPctWhenOnLowLife,
++                    Stat.AddFrenzyChargeOnSkillHitPct, Stat.AddPowerChargeOnSkillHitPct, Stat.AddEnduranceChargeOnSkillHitPct,
++                    Stat.BasePoisonDurationPlusPct, Stat.EnemyPhysReductionPctPenaltyVsHit,
++                    Stat.ReduceEnemyElementalResistancePct, Stat.BaseCannotBeStunned
++                ];
++                var effects = inheritedMods.Effects;
++                foreach (var (stat, value) in mapStats)
++                    if (value != 0 && combatStats.Contains(stat)) effects = effects.Plus(stat, value);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
++            // Shrine stats are stored separately from rolled monster affixes. Retain only the
++            // shrine's own values, never the rest of the hostile monster's effect collection.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.ShrineBuffRows is { Count: > 0 } shrineRows)
++            {
++                var effects = inheritedMods.Effects;
++                foreach (ushort row in shrineRows.Distinct())
++                {
++                    var shrine = ShrineCatalog.All.Select(s => s.Monster)
++                        .FirstOrDefault(b => b is not null && b.BuffRow == row);
++                    if (shrine is null) continue;
++                    foreach (var (stat, value) in shrine.Stats)
++                        effects = effects.Plus(stat, stat == Stat.HasShrineEffect
++                            ? Math.Max(0, value - effects[stat]) : value);
++                }
++                inheritedMods = inheritedMods with { Effects = effects, ShrineBuffRows = shrineRows.ToArray() };
++            }
 +            MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;
 +            MonsterCatalog.Variety? species = rule?.SameSpecies == true ? request.Monster.Variety : null;
 +            // A Scion's same-species raise keeps the defeated enemy's own level: a level-1 monster must not rise as a
@@ -733,3 +857,60 @@ index 7f176fd..90cbab6 100644
      {
          public bool RecoverOnArrival { get; init; }
      }
+diff --git a/src/GameServer.Gateway/Monster/MonsterMods.cs b/src/GameServer.Gateway/Monster/MonsterMods.cs
+--- a/src/GameServer.Gateway/Monster/MonsterMods.cs
++++ b/src/GameServer.Gateway/Monster/MonsterMods.cs
+@@ -19,6 +19,9 @@
+     /// <summary>True once the monster's passive species and area-tier mods have been folded into <see cref="Effects"/>,
+     /// so restoring a <see cref="SavedMonster"/> on area re-entry never stacks them a second time.</summary>
+     public bool SpeciesApplied { get; init; }
++
++    /// <summary>Rolled passive species mods, retained separately from map and encounter effects.</summary>
++    public IReadOnlyList<ItemMod> SpeciesFixedMods { get; init; } = [];
+ 
+     /// <summary>Rule sources already evaluated for this retained roll, including evaluations that added no modifiers.</summary>
+     public IReadOnlyList<string> AppliedSources { get; init; } = [];
+@@ -1061,8 +1064,13 @@
+ 
+     /// <summary>Sums the stat effects of a monster's passive species Mods.dat rows (excluding stance-only mods whose
+     /// effects apply only while in a specific animation stance), rolled with <paramref name="rng"/>.</summary>
+-    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng)
+-    {
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng) =>
++        SpeciesEffects(rows, rng, out _);
++
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng, out IReadOnlyList<ItemMod> fixedMods)
++    {
++        var retained = new List<ItemMod>();
++        fixedMods = retained;
+         if (rows.Count == 0) return MonsterModEffects.None;
+         Dictionary<uint, int>? stats = null;
+         for (int r = 0; r < rows.Count; r++)
+@@ -1070,6 +1078,7 @@
+             if (mods.Row(rows[r]) is not { } mod) continue;
+             if (mod.Stats.Count == 0 || mod.Id == "Nothing" || mod.Id.StartsWith("Stance", StringComparison.Ordinal)) continue;
+             var rolled = mod.Roll(ModSection.Hidden, rng);
++            retained.Add(rolled);
+             stats ??= [];
+             for (int i = 0; i < mod.Stats.Count && i < rolled.Values.Count; i++)
+             {
+diff --git a/Modules/Core/Game/Monster/Monsters.cs b/Modules/Core/Game/Monster/Monsters.cs
+--- a/Modules/Core/Game/Monster/Monsters.cs
++++ b/Modules/Core/Game/Monster/Monsters.cs
+@@ -1497,13 +1497,14 @@
+             var speciesRows = DaressoKaomEncounters.SelectGladiatorMods(player.Layout.Id, variety,
+                 MonsterCatalog.SpeciesModsForArea(variety, tier));
+             var nextEffects = mods.Effects;
++            IReadOnlyList<ItemMod> fixedMods = [];
+             if (speciesRows.Count > 0)
+             {
+-                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player));
++                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player), out fixedMods);
+                 if (speciesEffects.Ids.Count > 0)
+                     nextEffects = nextEffects.Plus(speciesEffects);
+             }
+-            mods = mods with { Effects = nextEffects, SpeciesApplied = true };
++            mods = mods with { Effects = nextEffects, SpeciesApplied = true, SpeciesFixedMods = fixedMods };
+         }
+         int? wisps = extraMods?.SpawnAreaStats?.TryGetValue(MapWisps.CountStat, out int count) == true ? count : null;
+         mods = MapWisps.ApplyForSpawn(player, variety, mods, packId, x, y, revivedFrom, wisps);

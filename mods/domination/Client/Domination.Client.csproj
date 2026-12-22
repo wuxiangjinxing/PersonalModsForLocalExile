@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>domination.Client</AssemblyName>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <LocalExileSdkPath Condition="'$(LocalExileSdkPath)' == ''">C:\Games\Path of Exile\LocalExile\Client\nativemods-host\LocalExile.Client.Sdk.dll</LocalExileSdkPath>
+    <LocalExileRoot Condition="'$(LocalExileRoot)' == '' and Exists('$(LocalExileSdkPath)')">C:\Games\Path of Exile\LocalExile\</LocalExileRoot>
+    <OutputPath Condition="'$(ModClientOutput)' != ''">$(ModClientOutput)</OutputPath>
+    <OutputPath Condition="'$(ModClientOutput)' == '' and '$(LocalExileRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\Mods\domination\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\DominationContract.cs" Link="Shared\DominationContract.cs" />
+    <Reference Include="LocalExile.Client.Sdk">
+      <HintPath>$(LocalExileSdkPath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <None Include="..\mod.json" Link="mod.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

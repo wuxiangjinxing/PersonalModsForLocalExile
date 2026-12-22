@@ -1,9 +1,9 @@
 {
   "id": "domination",
   "name": "支配 (Domination)",
-  "description": "Scions can raise marked enemies with Dominating Blow or Absolution as a permanent champion of the same monster type. Toggle capture off to heal the current champion when marked enemies die.",
+  "description": "Scions can raise marked enemies with Dominating Blow or Absolution as a permanent champion of the same monster type. Toggle capture off to heal the current champion when marked enemies die, and press Alt+J to inspect its live attributes (LECE).",
   "author": "LocalExile",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "compatibleClientVersions": [
     "0.9.0-beta",
     "0.9.1-beta"
@@ -11,5 +11,27 @@
   "kind": "script",
   "depends": [
     "Game"
-  ]
+  ],
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "domination.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "domination",
+      "minVersion": "2.2.0",
+      "supportsGracefulFallback": true,
+      "channelName": "domination"
+    }
+  }
 }

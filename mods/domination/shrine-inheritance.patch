@@ -1,0 +1,40 @@
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -249,6 +249,23 @@
+                     effects = effects.Plus(stat, source[stat] - effects[stat]);
+                 inheritedMods = inheritedMods with { Effects = effects };
+             }
++            // Shrine stats are stored separately from rolled monster affixes. Retain only the
++            // shrine's own values, never the rest of the hostile monster's effect collection.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.ShrineBuffRows is { Count: > 0 } shrineRows)
++            {
++                var effects = inheritedMods.Effects;
++                foreach (ushort row in shrineRows.Distinct())
++                {
++                    var shrine = ShrineCatalog.All.Select(s => s.Monster)
++                        .FirstOrDefault(b => b is not null && b.BuffRow == row);
++                    if (shrine is null) continue;
++                    foreach (var (stat, value) in shrine.Stats)
++                        effects = effects.Plus(stat, stat == Stat.HasShrineEffect
++                            ? Math.Max(0, value - effects[stat]) : value);
++                }
++                inheritedMods = inheritedMods with { Effects = effects, ShrineBuffRows = shrineRows.ToArray() };
++            }
+             MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;
+             MonsterCatalog.Variety? species = rule?.SameSpecies == true ? request.Monster.Variety : null;
+             // A Scion's same-species raise keeps the defeated enemy's own level: a level-1 monster must not rise as a
+diff --git a/Modules/Core/Game/Monster/GolemCombat.cs b/Modules/Core/Game/Monster/GolemCombat.cs
+--- a/Modules/Core/Game/Monster/GolemCombat.cs
++++ b/Modules/Core/Game/Monster/GolemCombat.cs
+@@ -176,7 +176,8 @@
+         var inheritedShield = NecromanticShieldStats(player, g.Player);
+         double regen = (g.Definition.IsGolem ? g.Definition.Kind == "Stone" ? .02 : .01 : 0) +
+             (Player(Stat.MinionLifeRegenerationRatePerMinutePct) + Own(Stat.MinionLifeRegenerationRatePerMinutePct)
+-                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct) + BannerAllyRegeneration(player, m, now)
++                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct)
++                + g.InheritedMods.Effects[Stat.LifeRegenerationRatePerMinutePct] + BannerAllyRegeneration(player, m, now)
+                 + (inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) ?? 0)
+                 + (MonsterOnLowLife(m)
+                     ? inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePctWhenOnLowLife) ?? 0 : 0)

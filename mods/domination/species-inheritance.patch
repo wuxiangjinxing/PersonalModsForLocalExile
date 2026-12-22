@@ -1,0 +1,80 @@
+diff --git a/src/GameServer.Gateway/Monster/MonsterMods.cs b/src/GameServer.Gateway/Monster/MonsterMods.cs
+--- a/src/GameServer.Gateway/Monster/MonsterMods.cs
++++ b/src/GameServer.Gateway/Monster/MonsterMods.cs
+@@ -19,6 +19,9 @@
+     /// <summary>True once the monster's passive species and area-tier mods have been folded into <see cref="Effects"/>,
+     /// so restoring a <see cref="SavedMonster"/> on area re-entry never stacks them a second time.</summary>
+     public bool SpeciesApplied { get; init; }
++
++    /// <summary>Rolled passive species mods, retained separately from map and encounter effects.</summary>
++    public IReadOnlyList<ItemMod> SpeciesFixedMods { get; init; } = [];
+ 
+     /// <summary>Rule sources already evaluated for this retained roll, including evaluations that added no modifiers.</summary>
+     public IReadOnlyList<string> AppliedSources { get; init; } = [];
+@@ -1061,8 +1064,13 @@
+ 
+     /// <summary>Sums the stat effects of a monster's passive species Mods.dat rows (excluding stance-only mods whose
+     /// effects apply only while in a specific animation stance), rolled with <paramref name="rng"/>.</summary>
+-    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng)
+-    {
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng) =>
++        SpeciesEffects(rows, rng, out _);
++
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng, out IReadOnlyList<ItemMod> fixedMods)
++    {
++        var retained = new List<ItemMod>();
++        fixedMods = retained;
+         if (rows.Count == 0) return MonsterModEffects.None;
+         Dictionary<uint, int>? stats = null;
+         for (int r = 0; r < rows.Count; r++)
+@@ -1070,6 +1078,7 @@
+             if (mods.Row(rows[r]) is not { } mod) continue;
+             if (mod.Stats.Count == 0 || mod.Id == "Nothing" || mod.Id.StartsWith("Stance", StringComparison.Ordinal)) continue;
+             var rolled = mod.Roll(ModSection.Hidden, rng);
++            retained.Add(rolled);
+             stats ??= [];
+             for (int i = 0; i < mod.Stats.Count && i < rolled.Values.Count; i++)
+             {
+diff --git a/Modules/Core/Game/Monster/Monsters.cs b/Modules/Core/Game/Monster/Monsters.cs
+--- a/Modules/Core/Game/Monster/Monsters.cs
++++ b/Modules/Core/Game/Monster/Monsters.cs
+@@ -1497,13 +1497,14 @@
+             var speciesRows = DaressoKaomEncounters.SelectGladiatorMods(player.Layout.Id, variety,
+                 MonsterCatalog.SpeciesModsForArea(variety, tier));
+             var nextEffects = mods.Effects;
++            IReadOnlyList<ItemMod> fixedMods = [];
+             if (speciesRows.Count > 0)
+             {
+-                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player));
++                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player), out fixedMods);
+                 if (speciesEffects.Ids.Count > 0)
+                     nextEffects = nextEffects.Plus(speciesEffects);
+             }
+-            mods = mods with { Effects = nextEffects, SpeciesApplied = true };
++            mods = mods with { Effects = nextEffects, SpeciesApplied = true, SpeciesFixedMods = fixedMods };
+         }
+         int? wisps = extraMods?.SpawnAreaStats?.TryGetValue(MapWisps.CountStat, out int count) == true ? count : null;
+         mods = MapWisps.ApplyForSpawn(player, variety, mods, packId, x, y, revivedFrom, wisps);
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -225,8 +225,18 @@
+             // modifiers of a consumed corpse.
+             bool inheritMods = rule?.InheritMods == true || dominating && request.ConsumeCorpse;
+             bool inheritRarity = rule?.InheritRarity == true || dominating && request.ConsumeCorpse;
++            // Species stats are applied separately when the hostile spawns. Keep their original rolls
++            // for a same-species raise, without copying map, shrine or encounter effects.
++            IEnumerable<ItemMod> inheritedRows = rule?.InheritMods == true
++                ? request.Monster.Mods.Mods : request.Monster.Mods.Affixes;
++            if (rule?.SameSpecies == true && rule.InheritMods && request.Monster.Mods.SpeciesFixedMods.Count > 0
++                && Monsters.AreaTier(player.Layout.Id, player.Layout.Hash, MapDevices.IsMapArea(player.Layout.Hash)) >= 3)
++            {
++                var existing = inheritedRows.Select(m => m.Hash).ToHashSet();
++                inheritedRows = inheritedRows.Concat(request.Monster.Mods.SpeciesFixedMods.Where(m => existing.Add(m.Hash)));
++            }
+             var inheritedMods = inheritMods
+-                ? MonsterModRolls.Create((rule?.InheritMods == true ? request.Monster.Mods.Mods : request.Monster.Mods.Affixes).ToArray(),
++                ? MonsterModRolls.Create(inheritedRows.ToArray(),
+                     request.Monster.Mods.NameWords, request.Monster.Rarity,
+                     Math.Clamp(SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level), 1, 100)) : null;
+             MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;

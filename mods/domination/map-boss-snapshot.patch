@@ -1,0 +1,50 @@
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -239,6 +239,16 @@
+                 ? MonsterModRolls.Create(inheritedRows.ToArray(),
+                     request.Monster.Mods.NameWords, request.Monster.Rarity,
+                     Math.Clamp(SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level), 1, 100)) : null;
++            // Snapshot only the actual map-boss scaling, excluding other map and encounter effects.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty"))
++            {
++                var source = request.Monster.Mods.Effects;
++                var effects = inheritedMods.Effects;
++                foreach (uint stat in new[] { MonsterModCatalog.MapHiddenLifeStat, MonsterModCatalog.MapHiddenDamageStat })
++                    effects = effects.Plus(stat, source[stat] - effects[stat]);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
+             MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;
+             MonsterCatalog.Variety? species = rule?.SameSpecies == true ? request.Monster.Variety : null;
+             // A Scion's same-species raise keeps the defeated enemy's own level: a level-1 monster must not rise as a
+diff --git a/Modules/Core/Game/Monster/GolemCombat.cs b/Modules/Core/Game/Monster/GolemCombat.cs
+--- a/Modules/Core/Game/Monster/GolemCombat.cs
++++ b/Modules/Core/Game/Monster/GolemCombat.cs
+@@ -1496,6 +1496,9 @@
+         return MinionHazardDamage(player, g, now, intrinsicDamagePerSecond, area);
+     }
+ 
++    static double CapturedMapBossDamageFactor(GolemState.Golem g) =>
++        Math.Max(0, 1 + g.InheritedMods.Effects[MonsterModCatalog.MapHiddenDamageStat] / 100d);
++
+     static (double DamagePerSecond, double UnitDamagePerSecond, int NormalDamageIncrease) MinionHazardDamage(
+         Player player, GolemState.Golem g, double now, double intrinsicDamagePerSecond, bool area,
+         IReadOnlyDictionary<uint, int>? ownerStats = null)
+@@ -1513,6 +1516,7 @@
+             * HeraldLifeReservationDamageMore(player, HeraldAuraForMinion(player, g), ownerStats)
+             * (g.Monster is { } self && MonsterOnLowLife(self) ? Math.Max(0, 1 + GolemStat(ownerStats, Stat.MinionDamagePlusPctFinalWhileOnLowLifeFromCatarinaBloodline) / 100d) : 1);
+         double increasedMultiplier = Math.Max(0, 1 + normalIncrease / 100.0);
++        more *= CapturedMapBossDamageFactor(g);
+         double factor = increasedMultiplier * more;
+         return (intrinsicDamagePerSecond * factor,
+             intrinsicDamagePerSecond * more, normalIncrease);
+@@ -1662,7 +1666,7 @@
+         double doedre = currentPlayer.TryGetValue(Stat.DoedreAuraDamagePlusPctFinal, out int penalty)
+             ? Math.Max(0, 1 + penalty / 100d) : DoedreSewers.MinionDamageFactor(player);
+         double ailmentFactor = doedre * MinionTacticsDamage(player, g, id, target, now)
+-            * MapMinionDamageFactor(player) * deliveryMore;
++            * MapMinionDamageFactor(player) * deliveryMore * CapturedMapBossDamageFactor(g);
+         bool chilled = target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0;
+         bool fullLife = MonsterOnFullLife(g.Monster);
+         bool controlledBlaze = supported.Stats.ContainsKey(Stat.SupportRecentIgnitesDamagePerRecentIgnitePlusPctFinal)

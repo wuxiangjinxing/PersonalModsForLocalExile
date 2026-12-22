@@ -1,0 +1,61 @@
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -249,6 +249,57 @@
+                     effects = effects.Plus(stat, source[stat] - effects[stat]);
+                 inheritedMods = inheritedMods with { Effects = effects };
+             }
++            // Map effects are separate from the monster's rolled mods. Reconstruct the same
++            // map grants used at hostile spawn, retaining only combat stats for the champion.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapMods") && MapModsOf(player) is { } captureMap)
++            {
++                var mapStats = MapMonsterEffects(captureMap, LeagueFor(player));
++                bool bossMapGrant = request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty")
++                    || request.Monster.Rarity == MonsterRarity.Unique
++                    && captureMap.Get(Stat.MapPacksAreMechanicalTotems) > 0
++                    && !MapDevices.IsMapArea(player.Layout.Hash)
++                    && request.Monster.Variety is { } capturedVariety
++                    && Packs.For(player.Layout.Id)?.Bosses.Contains(capturedVariety.Row) == true;
++                if (bossMapGrant)
++                    foreach (var (stat, value) in MapBossEffects(captureMap))
++                        mapStats[stat] = ActorScale.Saturate((long)mapStats.GetValueOrDefault(stat) + value);
++                int regen = request.Monster.Rarity switch
++                {
++                    MonsterRarity.Normal => captureMap.Get(Stat.MapNormalMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Magic => captureMap.Get(Stat.MapMagicMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Rare => captureMap.Get(Stat.MapRareMonsterLifeRegenerationRatePerMinutePct),
++                    _ => 0
++                };
++                mapStats[Stat.LifeRegenerationRatePerMinutePct] =
++                    ActorScale.Saturate((long)mapStats.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) + regen);
++                HashSet<uint> combatStats =
++                [
++                    Stat.MaximumLifePlusPct, Stat.DamagePlusPct, Stat.AttackSpeedPlusPct, Stat.BaseCastSpeedPlusPct,
++                    Stat.AttackAndCastSpeedPlusPct, Stat.BaseMovementVelocityPlusPct, Stat.BaseSkillAreaOfEffectPlusPct,
++                    Stat.LifeRegenerationRatePerMinutePct, Stat.BaseLifeRegenerationRatePerMinute,
++                    Stat.BaseAdditionalPhysicalDamageReductionPct, Stat.MaximumLifePctToAddAsMaximumEnergyShield,
++                    Stat.MonsterBaseBlockPct, Stat.BaseSpellBlockPct, Stat.BaseSpellSuppressionChancePct,
++                    Stat.BaseResistAllElementsPct, Stat.BaseFireDamageResistancePct, Stat.BaseColdDamageResistancePct,
++                    Stat.BaseLightningDamageResistancePct, Stat.BaseChaosDamageResistancePct,
++                    Stat.PhysicalDamagePctToAddAsFire, Stat.PhysicalDamagePctToAddAsCold,
++                    Stat.PhysicalDamagePctToAddAsLightning, Stat.PhysicalDamagePctToAddAsChaos,
++                    Stat.CriticalStrikeChancePlusPct, Stat.BaseCriticalStrikeMultiplierPlus, Stat.AccuracyRatingPlusPct,
++                    Stat.NumberOfChains, Stat.NumberOfAdditionalProjectiles, Stat.AlwaysPierce,
++                    Stat.BaseChanceToPoisonOnHitPct, Stat.BaseChanceToIgnitePct, Stat.BaseChanceToFreezePct,
++                    Stat.BaseChanceToShockPct, Stat.AllDamageCanPoison, Stat.AllDamageCanIgnite,
++                    Stat.AllDamageCanFreeze, Stat.AllDamageCanShock, Stat.AlwaysIgnite,
++                    Stat.DamagePlusPctWhenOnLowLife, Stat.AttackSpeedPlusPctWhenOnLowLife,
++                    Stat.CastSpeedPlusPctWhenOnLowLife, Stat.MovementVelocityPlusPctWhenOnLowLife,
++                    Stat.AddFrenzyChargeOnSkillHitPct, Stat.AddPowerChargeOnSkillHitPct, Stat.AddEnduranceChargeOnSkillHitPct,
++                    Stat.BasePoisonDurationPlusPct, Stat.EnemyPhysReductionPctPenaltyVsHit,
++                    Stat.ReduceEnemyElementalResistancePct, Stat.BaseCannotBeStunned
++                ];
++                var effects = inheritedMods.Effects;
++                foreach (var (stat, value) in mapStats)
++                    if (value != 0 && combatStats.Contains(stat)) effects = effects.Plus(stat, value);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
+             // Shrine stats are stored separately from rolled monster affixes. Retain only the
+             // shrine's own values, never the rest of the hostile monster's effect collection.
+             if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null

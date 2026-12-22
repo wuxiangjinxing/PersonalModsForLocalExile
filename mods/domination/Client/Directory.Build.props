@@ -1,0 +1,3 @@
+<Project>
+  <!-- Keep the LECE client project independent of any server-side Directory.Build.props. -->
+</Project>
