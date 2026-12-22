@@ -31,11 +31,13 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
 - **HUD:** the champion is published as an owned minion in the top-left minion roster.
 - **Champion attributes panel:** with the LECE client half installed, press **Alt+J** to open
   the in-game panel showing the champion's name, level, rarity, inherited affixes, the skills
-  it can use that have a localized `DisplayedName` (with cooldowns where applicable), current
-  life/energy shield, attack/cast/movement speed, resistances, physical reduction, hidden
-  scaling, shrine buffs and every non-zero inherited stat. Long attribute lines are measured on
-  the client with the real game font (`MeasureText`) and wrapped to the label's pixel width at
-  punctuation/word boundaries so fixed-height rows never overlap. The panel
+  it can use that have a localized `DisplayedName` and are not the basic Default Attack (with
+  cooldowns where applicable), current life/energy shield, attack/cast/movement speed,
+  resistances, physical reduction, hidden scaling, shrine buffs and every non-zero inherited
+  stat. Long attribute lines are measured on the client with the game font (`MeasureText`,
+  falling back to a conservative 40-column estimate) and split at punctuation/word boundaries,
+  and every row reserves two text lines of height so any remaining native wrap never overlaps
+  the next row. The panel
   has Previous/Next paging, Refresh, a **Capture: ON/OFF** button that toggles the same capture
   switch as `/domination` (Scions only), and Close; it closes and clears its cached report on
   area change or disconnect, and requests a fresh snapshot every time it is opened. `/champion`
@@ -58,7 +60,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.3, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.2.4, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.

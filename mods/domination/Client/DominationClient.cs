@@ -7,10 +7,10 @@ public sealed class DominationClient : IClientMod
 {
     const string Path = "Metadata/UI/Mods/Domination/Champion.ui";
     const string Panel = "domination_champion";
-    const int Rows = 12;
-    const float MaxLineWidth = 600f; // label is 624 px wide; leave 24 px for padding/rounding
+    const int Rows = 6; // each row reserves two text lines so native wrapping never overlaps the next row
+    const float MaxLineWidth = 480f; // wrap to roughly one row; even underestimated widths only wrap to two lines
     const int MaxDisplayLines = 600;
-    const int FallbackColumns = 56;
+    const int FallbackColumns = 40;
     const uint Gold = 0xE0BC92FF;
     const uint Parchment = 0xE6D9C0FF;
     const uint Muted = 0xA89A84FF;
@@ -170,7 +170,7 @@ public sealed class DominationClient : IClientMod
         }
         if (list.Count > MaxDisplayLines) list.RemoveRange(MaxDisplayLines, list.Count - MaxDisplayLines);
         displayLines = list.ToArray();
-        context?.Logger.Info($"[domination] panel {displayLines.Length} display lines (font probe {probe:0.0}px, max {maxWidth:0.0}px)");
+        context?.Logger.Info($"panel {displayLines.Length} display lines (font probe {probe:0.0}px, max {maxWidth:0.0}px)");
     }
 
     static float SafeMeasure(ILabel label, string text)
@@ -317,7 +317,7 @@ public sealed class DominationClient : IClientMod
         b.AppendLine("\tborder_position = inside;");
         Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "Domination Champion");
         Label("champion_subtitle", 30, 56, 660, 30, "MiddleCentre", "");
-        for (int i = 0; i < Rows; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
+        for (int i = 0; i < Rows; i++) Label($"line_{i}", 48, 92 + i * 60, 624, 58, "MiddleLeft", "");
         Button("prev", 48, 476, 90, "Previous");
         Button("next", 146, 476, 90, "Next");
         Label("page_label", 244, 476, 90, 32, "MiddleCentre", "1 / 1");

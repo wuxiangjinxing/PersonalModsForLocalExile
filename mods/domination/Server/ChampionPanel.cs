@@ -151,14 +151,19 @@ internal static class ChampionPanel
         return result;
     }
 
-    /// <summary>Only expose skills with a localized DisplayedName; skip internal ids and raw effect numbers.</summary>
+    /// <summary>Only expose real skills with a localized DisplayedName; skip Default Attack, internal ids and raw effect numbers.</summary>
     static string? SkillName(int effect)
     {
         var granted = ClientTables.TableOrNull("GrantedEffects");
         var active = ClientTables.TableOrNull("ActiveSkills");
         if (granted is not null && active is not null && effect >= 0 && effect < granted.Count
             && granted[effect].IntOrNull("ActiveSkill") is int a && a >= 0 && a < active.Count)
-            return active[a].TextOrNull("DisplayedName") is { Length: > 0 } shown ? shown : null;
+        {
+            // ActiveSkills.Id "melee" is the basic Default Attack every monster gets; not a real usable skill.
+            if (active[a].TextOrNull("Id") is "melee" or "main_hand_attack" or "off_hand_attack") return null;
+            if (active[a].TextOrNull("DisplayedName") is not { Length: > 0 } shown) return null;
+            return string.Equals(shown, "Default Attack", StringComparison.OrdinalIgnoreCase) ? null : shown;
+        }
         return null;
     }
 
