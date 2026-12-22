@@ -34,10 +34,11 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   it can use that have a localized `DisplayedName` and are not the basic Default Attack (with
   cooldowns where applicable), current life/energy shield, attack/cast/movement speed,
   resistances, physical reduction, hidden scaling, shrine buffs and every non-zero inherited
-  stat. Long attribute lines are measured on the client with the game font (`MeasureText`,
-  falling back to a conservative 40-column estimate) and split at punctuation/word boundaries,
-  and every row reserves two text lines of height so any remaining native wrap never overlaps
-  the next row. The panel
+  stat. The client wraps long lines with a conservative per-glyph pixel estimate: affix, skill
+  and combat rows stay compact (one line, the original 28/29 px layout), while inherited-stat
+  rows reserve two text lines of height (58/60 px) so native wrapping can never overlap the
+  next row; pagination is computed from the actual row heights. In inherited-stat rows the stat
+  name and its value are rendered as two colors (light blue name, bright gold value). The panel
   has Previous/Next paging, Refresh, a **Capture: ON/OFF** button that toggles the same capture
   switch as `/domination` (Scions only), and Close; it closes and clears its cached report on
   area change or disconnect, and requests a fresh snapshot every time it is opened. `/champion`
@@ -60,7 +61,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.4, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.2.5, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.

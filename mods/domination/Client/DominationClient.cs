@@ -7,25 +7,38 @@ public sealed class DominationClient : IClientMod
 {
     const string Path = "Metadata/UI/Mods/Domination/Champion.ui";
     const string Panel = "domination_champion";
-    const int Rows = 6; // each row reserves two text lines so native wrapping never overlaps the next row
-    const float MaxLineWidth = 480f; // wrap to roughly one row; even underestimated widths only wrap to two lines
-    const int MaxDisplayLines = 600;
-    const int FallbackColumns = 40;
+    const int LabelCount = 12;
+    const float ContentTop = 92f;
+    const float ContentBottom = 452f; // bottom button row starts at y = 476
+    const float CompactRowHeight = 28f;
+    const float CompactRowStride = 29f;
+    const float StatRowHeight = 58f;  // inherited-stat rows reserve two text lines
+    const float StatRowStride = 60f;
+    const float CompactBudget = 540f; // conservative width: compact rows always stay on one label line
+    const float StatBudget = 1000f;   // inherited-stat rows fit at most two label lines inside 58 px
+    const int MaxDisplayRows = 600;
     const uint Gold = 0xE0BC92FF;
     const uint Parchment = 0xE6D9C0FF;
     const uint Muted = 0xA89A84FF;
+    const uint StatNameColor = 0x9CC8FFFF;  // inherited stat name (light blue)
+    const uint StatValueColor = 0xFFD86BFF; // inherited stat value (bright gold)
     const uint NormalRarity = 0xF2F2F2FF;
     const uint MagicRarity = 0x88AAFFFF;
     const uint RareRarity = 0xFFD857FF;
     const uint UniqueRarity = 0xAF60FFFF;
 
+    enum RowKind { Normal, InheritedStat }
+
+    readonly record struct DisplayRow(string Text, RowKind Kind, int NameChars);
+
     IClientContext? context;
     IUiWindow? window;
     ILabel? title, subtitle, pageLabel;
     IButton? toggleButton;
-    readonly ILabel?[] labels = new ILabel?[Rows];
+    readonly ILabel?[] labels = new ILabel?[LabelCount];
     ChampionReport? report;
-    string[] displayLines = Array.Empty<string>();
+    DisplayRow[] displayRows = Array.Empty<DisplayRow>();
+    readonly List<int> pageStarts = new();
     int page;
     float retryTimer;
     bool unloading;
@@ -112,15 +125,16 @@ public sealed class DominationClient : IClientMod
         subtitle = w.Find<ILabel>("champion_subtitle");
         pageLabel = w.Find<ILabel>("page_label");
         toggleButton = w.Find<IButton>("capture");
-        for (int i = 0; i < Rows; i++) labels[i] = w.Find<ILabel>($"line_{i}");
+        for (int i = 0; i < LabelCount; i++) labels[i] = w.Find<ILabel>($"line_{i}");
         Bind("close", Close);
         Bind("prev", () => { page = Math.Max(0, page - 1); Render(); });
         Bind("next", () => { page = Math.Min(PageCount - 1, page + 1); Render(); });
-        Bind("refresh", () => { report = null; Render(); Send(new ChampionRequest()); });
+        Bind("refresh", () => { report = null; RebuildLines(); Render(); Send(new ChampionRequest()); });
         Bind("capture", ToggleCapture);
         report = null;
         page = 0;
         retryTimer = 1.5f;
+        RebuildLines();
         Render();
         Send(new ChampionRequest());
 
@@ -134,6 +148,7 @@ public sealed class DominationClient : IClientMod
     {
         report = null;
         retryTimer = 1.5f;
+        RebuildLines();
         Render();
         Send(new ChampionToggleRequest());
     }
@@ -144,94 +159,124 @@ public sealed class DominationClient : IClientMod
             ctx.Net.Send(message);
     }
 
-    int PageCount => Math.Max(1, (displayLines.Length + Rows - 1) / Rows);
+    int PageCount => Math.Max(1, pageStarts.Count);
 
-    /// <summary>Wrap report lines against the real Fonts.Small metrics instead of guessing character widths.</summary>
+    /// <summary>
+    /// Split report lines into compact rows or two-line inherited-stat rows, wrap them with a conservative
+    /// per-glyph pixel estimate, and paginate by the real row heights used on screen.
+    /// </summary>
     void RebuildLines()
     {
+        pageStarts.Clear();
         if (report is null)
         {
-            displayLines = Array.Empty<string>();
+            displayRows = Array.Empty<DisplayRow>();
+            pageStarts.Add(0);
             return;
         }
-        var sample = labels[0];
-        float probe = sample is not null ? SafeMeasure(sample, "MMMMMMMMMM") : 0f;
-        float maxWidth = sample is not null && sample.Rect.Width > 100f
-            ? Math.Min(sample.Rect.Width - 24f, MaxLineWidth)
-            : MaxLineWidth;
-        var list = new List<string>(report.Lines.Length);
+        var rows = new List<DisplayRow>(report.Lines.Length);
+        bool inherited = false;
         foreach (string raw in report.Lines)
         {
-            if (sample is not null && probe > 0f)
-                list.AddRange(WrapMeasured(raw, s => SafeMeasure(sample, s), maxWidth));
-            else
-                list.AddRange(WrapFallback(raw, FallbackColumns));
-            if (list.Count >= MaxDisplayLines) break;
+            if (raw.StartsWith("──", StringComparison.Ordinal))
+                inherited = raw.Contains("Inherited stats", StringComparison.Ordinal);
+            bool stat = inherited;
+            int nameEnd = -1;
+            if (stat)
+            {
+                int sep = raw.IndexOf(": ", StringComparison.Ordinal);
+                if (sep >= 0) nameEnd = sep + 2;
+            }
+            foreach (var (start, end) in WrapSpans(raw, stat ? StatBudget : CompactBudget))
+                rows.Add(MakeRow(raw, start, end, stat, nameEnd));
+            if (rows.Count >= MaxDisplayRows) break;
         }
-        if (list.Count > MaxDisplayLines) list.RemoveRange(MaxDisplayLines, list.Count - MaxDisplayLines);
-        displayLines = list.ToArray();
-        context?.Logger.Info($"panel {displayLines.Length} display lines (font probe {probe:0.0}px, max {maxWidth:0.0}px)");
+        if (rows.Count > MaxDisplayRows) rows.RemoveRange(MaxDisplayRows, rows.Count - MaxDisplayRows);
+        displayRows = rows.ToArray();
+        BuildPages();
+        context?.Logger.Info($"panel {displayRows.Length} display rows in {PageCount} page(s)");
     }
 
-    static float SafeMeasure(ILabel label, string text)
+    static DisplayRow MakeRow(string raw, int start, int end, bool stat, int rawNameEnd)
     {
-        try { return label.MeasureText(text).Width; }
-        catch (Exception) { return 0f; }
+        end = Math.Clamp(end, start, raw.Length);
+        while (end > start && raw[end - 1] == ' ') end--;
+        string text = raw[start..end];
+        if (!stat) return new DisplayRow(text, RowKind.Normal, 0);
+        int nameChars = rawNameEnd < 0 ? text.Length : Math.Clamp(rawNameEnd - start, 0, text.Length);
+        return new DisplayRow(text, RowKind.InheritedStat, nameChars);
     }
 
-    static IEnumerable<string> WrapMeasured(string line, Func<string, float> measure, float maxWidth)
+    void BuildPages()
     {
-        if (line.Length == 0) { yield return ""; yield break; }
-        if (measure(line) <= maxWidth) { yield return line; yield break; }
+        pageStarts.Clear();
+        if (displayRows.Length == 0)
+        {
+            pageStarts.Add(0);
+            return;
+        }
+        int i = 0;
+        while (i < displayRows.Length)
+        {
+            pageStarts.Add(i);
+            float y = ContentTop;
+            int count = 0;
+            while (i < displayRows.Length && count < LabelCount)
+            {
+                bool stat = displayRows[i].Kind == RowKind.InheritedStat;
+                float height = stat ? StatRowHeight : CompactRowHeight;
+                float stride = stat ? StatRowStride : CompactRowStride;
+                if (count > 0 && y + height > ContentBottom) break;
+                y += stride;
+                i++;
+                count++;
+            }
+            if (count == 0) i++; // guarantee progress
+        }
+    }
+
+    static IEnumerable<(int Start, int End)> WrapSpans(string line, float budget)
+    {
+        if (line.Length == 0) { yield return (0, 0); yield break; }
         int start = 0;
         while (start < line.Length)
         {
-            int lo = 1, hi = line.Length - start;
-            while (lo < hi)
-            {
-                int mid = (lo + hi + 1) / 2;
-                if (measure(line.Substring(start, mid)) <= maxWidth) lo = mid;
-                else hi = mid - 1;
-            }
-            int end = start + lo;
-            for (int i = end - 1; i > start + 1; i--)
-            {
-                if (IsBreak(line[i])) { end = i + 1; break; }
-            }
-            yield return line[start..end].TrimEnd();
-            start = end;
-            while (start < line.Length && line[start] == ' ') start++;
-        }
-    }
-
-    static IEnumerable<string> WrapFallback(string line, int maxColumns)
-    {
-        int start = 0;
-        while (start < line.Length)
-        {
-            int width = 0, i = start, split = -1;
+            float width = 0f;
+            int i = start, split = -1;
             while (i < line.Length)
             {
-                int w = CharColumns(line[i]);
-                if (width + w > maxColumns) break;
+                float w = CharWidth(line[i]);
+                if (width + w > budget) break;
                 width += w;
-                if (IsBreak(line[i])) split = i;
+                if (i > start && IsBreak(line[i])) split = i;
                 i++;
             }
             if (i == line.Length)
             {
-                yield return line[start..].TrimEnd();
+                yield return (start, line.Length);
                 break;
             }
-            int end = split > start + 1 ? split + 1 : i;
-            yield return line[start..end].TrimEnd();
+            int end = split > start ? split + 1 : i;
+            if (end <= start) end = start + 1;
+            yield return (start, end);
             start = end;
             while (start < line.Length && line[start] == ' ') start++;
         }
     }
 
-    static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')' or '）';
-    static int CharColumns(char c) => c >= 0x2E80 ? 2 : 1;
+    static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')' or '）' or '·';
+
+    /// <summary>Conservative per-glyph pixel estimate for Fonts.Small (probe: M ≈ 19 px), biased upward.</summary>
+    static float CharWidth(char c) => c switch
+    {
+        >= '\u2E80' => 26f, // CJK ideographs and fullwidth punctuation
+        '\u2500' => 24f,    // box-drawing section rule
+        'M' or 'W' or 'm' or 'w' => 20f,
+        >= 'A' and <= 'Z' => 18f,
+        >= '0' and <= '9' => 13f,
+        ' ' => 8f,
+        _ => 12f,
+    };
 
     void Render()
     {
@@ -245,19 +290,67 @@ public sealed class DominationClient : IClientMod
         }
         if (toggleButton is not null)
             toggleButton.Text = report is null ? "Capture: ..." : report.CaptureEnabled ? "Capture: ON" : "Capture: OFF";
-        for (int i = 0; i < Rows; i++)
+
+        int start = page < pageStarts.Count ? pageStarts[page] : 0;
+        int end = page + 1 < pageStarts.Count ? pageStarts[page + 1] : displayRows.Length;
+        float y = ContentTop;
+        for (int i = 0; i < labels.Length; i++)
         {
-            int index = page * Rows + i;
-            string line = displayLines.ElementAtOrDefault(index) ?? "";
-            if (labels[i] is { } label)
+            var label = labels[i];
+            if (label is null) continue;
+            int index = start + i;
+            if (index >= end)
             {
-                label.Text = line;
-                label.SetForegroundColorRgba(line.StartsWith("──", StringComparison.Ordinal) ? Gold
-                    : line == "（无继承词缀）" || line == "（无可用技能）" ? Muted
+                label.Visible = false;
+                label.Text = "";
+                continue;
+            }
+            var row = displayRows[index];
+            bool stat = row.Kind == RowKind.InheritedStat;
+            label.Visible = true;
+            PlaceRow(label, y, stat ? StatRowHeight : CompactRowHeight);
+            if (stat)
+            {
+                int nameLen = Math.Clamp(row.NameChars, 0, row.Text.Length);
+                if (nameLen <= 0)
+                {
+                    label.Text = row.Text;
+                    label.SetForegroundColorRgba(StatValueColor);
+                }
+                else if (nameLen >= row.Text.Length)
+                {
+                    label.Text = row.Text;
+                    label.SetForegroundColorRgba(StatNameColor);
+                }
+                else
+                {
+                    label.SetRuns(new[]
+                    {
+                        new UiTextRun(row.Text[..nameLen], StatNameColor),
+                        new UiTextRun(row.Text[nameLen..], StatValueColor),
+                    });
+                }
+            }
+            else
+            {
+                label.Text = row.Text;
+                label.SetForegroundColorRgba(row.Text.StartsWith("──", StringComparison.Ordinal) ? Gold
+                    : row.Text == "（无继承词缀）" || row.Text == "（无可用技能）" ? Muted
                     : Parchment);
             }
+            y += stat ? StatRowStride : CompactRowStride;
         }
         if (pageLabel is not null) pageLabel.Text = $"{page + 1} / {PageCount}";
+    }
+
+    void PlaceRow(ILabel label, float y, float height)
+    {
+        label.SetSize(624f, height);
+        if (window is not { } w || title is not { } t || t.Rect.Width <= 100f) return;
+        // The title sits at (30, 20) inside the root frame, so its absolute rect reveals the frame origin.
+        float rootX = t.Rect.X - 30f;
+        float rootY = t.Rect.Y - 20f;
+        label.MoveTo(rootX + 48f, rootY + y);
     }
 
     static uint RarityColor(string rarity) => rarity switch
@@ -292,7 +385,8 @@ public sealed class DominationClient : IClientMod
         title = subtitle = pageLabel = null;
         toggleButton = null;
         Array.Clear(labels);
-        displayLines = Array.Empty<string>();
+        displayRows = Array.Empty<DisplayRow>();
+        pageStarts.Clear();
         retryTimer = 0;
     }
 
@@ -317,7 +411,8 @@ public sealed class DominationClient : IClientMod
         b.AppendLine("\tborder_position = inside;");
         Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "Domination Champion");
         Label("champion_subtitle", 30, 56, 660, 30, "MiddleCentre", "");
-        for (int i = 0; i < Rows; i++) Label($"line_{i}", 48, 92 + i * 60, 624, 58, "MiddleLeft", "");
+        // Compact defaults; inherited-stat rows are moved/resized at runtime to reserve two text lines.
+        for (int i = 0; i < LabelCount; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
         Button("prev", 48, 476, 90, "Previous");
         Button("next", 146, 476, 90, "Next");
         Label("page_label", 244, 476, 90, 32, "MiddleCentre", "1 / 1");
