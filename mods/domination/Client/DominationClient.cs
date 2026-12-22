@@ -89,9 +89,9 @@ public sealed class DominationClient : IClientMod
             w = hud is not null
                 ? ctx.Game.Ui.CreateWindowInto(hud, Path, Panel)
                 : ctx.Game.Ui.Load(Path, Panel);
-            if (!w.IsOpen || w.Find<ILabel>("champion_title") is null)
+            if (w.NativeHandle == 0 || !w.IsOpen || w.Find<ILabel>("champion_title") is null)
             {
-                Discard(w);
+                ctx.Logger.Error("[domination] champion panel did not build; leaving native window untouched");
                 return;
             }
         }
@@ -192,12 +192,22 @@ public sealed class DominationClient : IClientMod
     static string Markup()
     {
         var b = new StringBuilder();
-        b.AppendLine("<DEFINITIONS>\nbegin Frame");
-        b.AppendLine($"id = {Panel};\naspect_mode = scaley;\nsize = 720, 560;\nauto_size = false, false;");
-        b.AppendLine("visible = true;\nmouse_enabled = true;\npropagate_properties = false;");
-        b.AppendLine("background = \"Art/2DArt/UIImages/Common/Background1\", tile;");
-        b.AppendLine("border = normal, \"Art/2DArt/UIImages/Common/OrnateTopLeft\", \"Art/2DArt/UIImages/Common/OrnateTop\", \"Art/2DArt/UIImages/Common/OrnateTopRight\", \"Art/2DArt/UIImages/Common/OrnateLeft\", \"Art/2DArt/UIImages/Common/OrnateRight\", \"Art/2DArt/UIImages/Common/OrnateBottomLeft\", \"Art/2DArt/UIImages/Common/OrnateBottom\", \"Art/2DArt/UIImages/Common/OrnateBottomRight\";");
-        b.AppendLine("border_position = inside;");
+        b.AppendLine("// Domination champion attributes panel (3.29.3d)");
+        b.AppendLine("<DEFINITIONS>");
+        b.AppendLine("begin Frame");
+        b.AppendLine($"\tid = {Panel};");
+        b.AppendLine("\taspect_mode = scaley;");
+        b.AppendLine("\tsize = 720, 560;");
+        b.AppendLine("\tauto_size = false, false;");
+        b.AppendLine("\tvisible = true;");
+        b.AppendLine("\tmouse_enabled = true;");
+        b.AppendLine("\tpropagate_properties = false;");
+        b.AppendLine("\tbackground = \"Art/2DArt/UIImages/Common/Background1\", tile;");
+        b.AppendLine("\tborder = normal,");
+        b.AppendLine("\t\t\"Art/2DArt/UIImages/Common/OrnateTopLeft\", \"Art/2DArt/UIImages/Common/OrnateTop\", \"Art/2DArt/UIImages/Common/OrnateTopRight\",");
+        b.AppendLine("\t\t\"Art/2DArt/UIImages/Common/OrnateLeft\", \"Art/2DArt/UIImages/Common/OrnateRight\",");
+        b.AppendLine("\t\t\"Art/2DArt/UIImages/Common/OrnateBottomLeft\", \"Art/2DArt/UIImages/Common/OrnateBottom\", \"Art/2DArt/UIImages/Common/OrnateBottomRight\";");
+        b.AppendLine("\tborder_position = inside;");
         Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "Domination Champion");
         Label("champion_subtitle", 30, 56, 660, 30, "MiddleCentre", "");
         for (int i = 0; i < Rows; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
@@ -211,10 +221,26 @@ public sealed class DominationClient : IClientMod
 
         void Label(string id, int x, int y, int w, int h, string align, string text)
         {
-            b.AppendLine($"begin Label\nid = {id};\nlocation = {x}, {y};\nsize = {w}, {h};");
-            b.AppendLine($"auto_size = false;\ntext_align = {align};\nfont = Fonts.Small;\nforeground_colour = rgb( 224, 188, 146 );\ntext = \"{text}\";\nend");
+            b.AppendLine("\tbegin Label");
+            b.AppendLine($"\t\tid = {id};");
+            b.AppendLine($"\t\tlocation = {x}, {y};");
+            b.AppendLine($"\t\tsize = {w}, {h};");
+            b.AppendLine("\t\tauto_size = false;");
+            b.AppendLine($"\t\ttext_align = {align};");
+            b.AppendLine("\t\tfont = Fonts.Small;");
+            b.AppendLine("\t\tforeground_colour = rgb( 224, 188, 146 );");
+            b.AppendLine($"\t\ttext = \"{text}\";");
+            b.AppendLine("\tend");
         }
-        void Button(string id, int x, int y, int w, string text) =>
-            b.AppendLine($"begin Button\nid = {id};\nlocation = {x}, {y};\nsize = {w}, 32;\nmouse_enabled = true;\ntext = \"{text}\";\nend");
+        void Button(string id, int x, int y, int w, string text)
+        {
+            b.AppendLine("\tbegin Button");
+            b.AppendLine($"\t\tid = {id};");
+            b.AppendLine($"\t\tlocation = {x}, {y};");
+            b.AppendLine($"\t\tsize = {w}, 32;");
+            b.AppendLine("\t\tmouse_enabled = true;");
+            b.AppendLine($"\t\ttext = \"{text}\";");
+            b.AppendLine("\tend");
+        }
     }
 }
