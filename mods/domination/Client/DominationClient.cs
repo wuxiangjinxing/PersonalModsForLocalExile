@@ -95,8 +95,9 @@ public sealed class DominationClient : IClientMod
                 return;
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            ctx.Logger.Error($"[domination] failed to create champion panel: {ex.Message}");
             return;
         }
         window = w;
@@ -205,7 +206,7 @@ public sealed class DominationClient : IClientMod
         Button("refresh", 364, 476, 100, "Refresh");
         Button("close", 572, 476, 100, "Close");
         Label("page_label", 260, 476, 100, 32, "MiddleCentre", "1 / 1");
-        b.AppendLine("end\n<END>");
+        b.AppendLine("end");
         return b.ToString();
 
         void Label(string id, int x, int y, int w, int h, string align, string text)
