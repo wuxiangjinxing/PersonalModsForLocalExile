@@ -4,7 +4,7 @@ using GameServer.Modding;
 
 // Domination: when a Scion (Characters.dat row 2) uses Dominating Blow or Absolution, including the alternate
 // versions, the enemy that dies while marked is raised as a permanent minion of its own
-// monster type instead of a sentinel, keeping the enemy's modifiers, name modifiers and rarity. Unique enemies can be
+// monster type instead of a sentinel, keeping its modifiers, name modifiers and rarity. Unique enemies can be
 // marked and raised too. The rule is handed to the core hit-summon code through GameEvents.HitSummonRules.
 public sealed class DominationMod : IMod
 {
@@ -21,6 +21,26 @@ public sealed class DominationMod : IMod
     CaptureState State(Player player) => states.GetValue(player, p =>
         new CaptureState(CharacterSaves.ModuleData(Program.CharacterName(p), SaveKey) != "off"));
 
+    public bool CaptureEnabled(Player player) => State(player).Enabled;
+
+    public bool SetCapture(Player player, bool? enabled)
+    {
+        if (player.Character.ClassRow != ScionRow) return State(player).Enabled;
+        var state = State(player);
+        lock (state)
+        {
+            bool next = enabled ?? !state.Enabled;
+            if (next != state.Enabled)
+            {
+                string name = Program.CharacterName(player);
+                CharacterSaves.ChangeModuleData(name, SaveKey, _ => next ? "on" : "off");
+                state.Enabled = next;
+                Saves.FlushSession(name, player.Character.Account, player.Character.League);
+            }
+            return state.Enabled;
+        }
+    }
+
     static bool IsDominationSkill(string? effect) =>
         effect is not null && (effect.StartsWith("DominatingBlow", StringComparison.Ordinal)
             || effect.StartsWith("Absolution", StringComparison.Ordinal)
@@ -28,7 +48,7 @@ public sealed class DominationMod : IMod
 
     public void Load(IModContext mod)
     {
-        ChampionPanel.Register(mod.Manifest.Id);
+        ChampionPanel.Register(mod.Manifest.Id, CaptureEnabled, SetCapture);
         GameEvents.HitSummonRules.Add(mod.Manifest.Id, (player, effect) =>
             player.Character.ClassRow == ScionRow && IsDominationSkill(effect)
                 ? (effect is "VaalDomination" or "VaalAbsolution" || State(player).Enabled ? CaptureRule : PausedRule)
@@ -49,19 +69,8 @@ public sealed class DominationMod : IMod
             await player.Commands!.Reply("Use /domination [on|off|status|toggle].");
             return;
         }
-        var state = State(player);
-        bool enabled;
-        lock (state)
-        {
-            enabled = action switch { "on" => true, "off" => false, "toggle" => !state.Enabled, _ => state.Enabled };
-            if (action != "status" && enabled != state.Enabled)
-            {
-                string name = Program.CharacterName(player);
-                CharacterSaves.ChangeModuleData(name, SaveKey, _ => enabled ? "on" : "off");
-                state.Enabled = enabled;
-                Saves.FlushSession(name, player.Character.Account, player.Character.League);
-            }
-        }
+        bool enabled = action == "status" ? CaptureEnabled(player)
+            : SetCapture(player, action switch { "on" => true, "off" => false, _ => null });
         await player.Commands!.Reply($"Domination capture: {(enabled ? "on" : "off")}.");
     }
 }

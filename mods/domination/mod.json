@@ -3,7 +3,7 @@
   "name": "支配 (Domination)",
   "description": "Scions can raise marked enemies with Dominating Blow or Absolution as a permanent champion of the same monster type. Toggle capture off to heal the current champion when marked enemies die, and press Alt+J to inspect its live attributes (LECE).",
   "author": "LocalExile",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "compatibleClientVersions": [
     "0.9.0-beta",
     "0.9.1-beta"
@@ -29,7 +29,7 @@
     "contentRegistries": [],
     "serverHalf": {
       "id": "domination",
-      "minVersion": "2.2.0",
+      "minVersion": "2.2.1",
       "supportsGracefulFallback": true,
       "channelName": "domination"
     }

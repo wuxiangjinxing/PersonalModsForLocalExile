@@ -30,10 +30,12 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
 - **Champion attributes panel:** with the LECE client half installed, press **Alt+J** to open
   the in-game panel showing the champion's name, level, rarity, inherited affixes, current
   life/energy shield, attack/cast/movement speed, resistances, physical reduction, hidden
-  scaling, shrine buffs and every non-zero inherited stat. The panel has Previous/Next paging,
-  Refresh, and Close; it closes and clears its cached report on area change or disconnect, and
-  requests a fresh snapshot every time it is opened. `/champion` prints a short summary in chat
-  and reminds you of the hotkey.
+  scaling, shrine buffs and every non-zero inherited stat. Long attribute lines are wrapped at
+  punctuation/word boundaries before being sent so fixed-height rows never overlap. The panel
+  has Previous/Next paging, Refresh, a **Capture: ON/OFF** button that toggles the same capture
+  switch as `/domination` (Scions only), and Close; it closes and clears its cached report on
+  area change or disconnect, and requests a fresh snapshot every time it is opened. `/champion`
+  prints a short summary plus the capture state in chat and reminds you of the hotkey.
 - **Capture switch:** Scions can use `/domination on`, `/domination off`,
   `/domination status`, or `/domination` to toggle. The setting is saved per
   character and defaults to on. While off, existing champions keep fighting and
@@ -52,7 +54,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.0, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.2.1, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.

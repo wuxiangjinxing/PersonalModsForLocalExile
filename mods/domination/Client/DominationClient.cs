@@ -19,6 +19,7 @@ public sealed class DominationClient : IClientMod
     IClientContext? context;
     IUiWindow? window;
     ILabel? title, subtitle, pageLabel;
+    IButton? toggleButton;
     readonly ILabel?[] labels = new ILabel?[Rows];
     ChampionReport? report;
     int page;
@@ -75,7 +76,7 @@ public sealed class DominationClient : IClientMod
         retryTimer -= deltaSeconds;
         if (retryTimer > 0) return;
         retryTimer = 1.5f;
-        Request();
+        Send(new ChampionRequest());
     }
 
     void Open()
@@ -105,16 +106,18 @@ public sealed class DominationClient : IClientMod
         title = w.Find<ILabel>("champion_title");
         subtitle = w.Find<ILabel>("champion_subtitle");
         pageLabel = w.Find<ILabel>("page_label");
+        toggleButton = w.Find<IButton>("capture");
         for (int i = 0; i < Rows; i++) labels[i] = w.Find<ILabel>($"line_{i}");
         Bind("close", Close);
         Bind("prev", () => { page = Math.Max(0, page - 1); Render(); });
         Bind("next", () => { page = Math.Min(PageCount - 1, page + 1); Render(); });
-        Bind("refresh", () => { report = null; Render(); Request(); });
+        Bind("refresh", () => { report = null; Render(); Send(new ChampionRequest()); });
+        Bind("capture", ToggleCapture);
         report = null;
         page = 0;
         retryTimer = 1.5f;
         Render();
-        Request();
+        Send(new ChampionRequest());
 
         void Bind(string id, Action action)
         {
@@ -122,10 +125,18 @@ public sealed class DominationClient : IClientMod
         }
     }
 
-    void Request()
+    void ToggleCapture()
+    {
+        report = null;
+        retryTimer = 1.5f;
+        Render();
+        Send(new ChampionToggleRequest());
+    }
+
+    void Send<T>(T message)
     {
         if (context is { } ctx && ctx.Game.Screens.IsInGame && ctx.Net.IsHandshakeComplete)
-            ctx.Net.Send(new ChampionRequest());
+            ctx.Net.Send(message);
     }
 
     int PageCount => Math.Max(1, ((report?.Lines.Length ?? 0) + Rows - 1) / Rows);
@@ -140,6 +151,8 @@ public sealed class DominationClient : IClientMod
                 : report.Level == 0 ? "当前没有出战的冠军" : $"{report.Name}  ·  Lv {report.Level}  ·  {report.Rarity}";
             subtitle.SetForegroundColorRgba(report is null || report.Level == 0 ? Muted : RarityColor(report.Rarity));
         }
+        if (toggleButton is not null)
+            toggleButton.Text = report is null ? "Capture: ..." : report.CaptureEnabled ? "Capture: ON" : "Capture: OFF";
         for (int i = 0; i < Rows; i++)
         {
             int index = page * Rows + i;
@@ -185,6 +198,7 @@ public sealed class DominationClient : IClientMod
     {
         window = null;
         title = subtitle = pageLabel = null;
+        toggleButton = null;
         Array.Clear(labels);
         retryTimer = 0;
     }
@@ -211,11 +225,12 @@ public sealed class DominationClient : IClientMod
         Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "Domination Champion");
         Label("champion_subtitle", 30, 56, 660, 30, "MiddleCentre", "");
         for (int i = 0; i < Rows; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
-        Button("prev", 48, 476, 100, "Previous");
-        Button("next", 156, 476, 100, "Next");
-        Button("refresh", 364, 476, 100, "Refresh");
-        Button("close", 572, 476, 100, "Close");
-        Label("page_label", 260, 476, 100, 32, "MiddleCentre", "1 / 1");
+        Button("prev", 48, 476, 90, "Previous");
+        Button("next", 146, 476, 90, "Next");
+        Label("page_label", 244, 476, 90, 32, "MiddleCentre", "1 / 1");
+        Button("refresh", 342, 476, 90, "Refresh");
+        Button("capture", 440, 476, 140, "Capture: ...");
+        Button("close", 588, 476, 102, "Close");
         b.AppendLine("end");
         return b.ToString();
 

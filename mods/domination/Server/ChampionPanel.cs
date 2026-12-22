@@ -6,20 +6,26 @@ using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
 
-// LECE's host ruleset (0xA0) carries the panel request and the current champion report.
+// LECE's host ruleset (0xA0) carries the panel request, capture toggle and the current champion report.
 // The client half (Client/DominationClient.cs) uses the same channel ("domination") and
-// message types ("ChampionRequest" / "ChampionReport") through LocalExile.Client.Sdk.
+// message types ("ChampionRequest" / "ChampionToggleRequest" / "ChampionReport") through LocalExile.Client.Sdk.
 internal static class ChampionPanel
 {
     const string Channel = "domination";
     const byte Ruleset = 0xA0;
     const string RequestType = "ChampionRequest";
+    const string ToggleType = "ChampionToggleRequest";
     const string ReportType = "ChampionReport";
-    const int MaxLines = 120;
+    const int MaxLines = 240;
+    const int MaxColumns = 76; // ~532 px in Fonts.Small; fits the 624 px label without native wrapping
     static long sequence;
+    static Func<Player, bool>? captureEnabled;
+    static Func<Player, bool?, bool>? setCapture;
 
-    public static void Register(string owner)
+    public static void Register(string owner, Func<Player, bool> getCapture, Func<Player, bool?, bool> toggleCapture)
     {
+        captureEnabled = getCapture;
+        setCapture = toggleCapture;
         GameEvents.RulesetAction(Ruleset).Add(owner, Handle);
         GameEvents.Command(owner, "champion", "/champion shows your champion's stats (LECE panel: Alt+J)",
             async (player, _) => await ReplySummary(player));
@@ -28,7 +34,8 @@ internal static class ChampionPanel
     static async Task<bool> Handle(Player player, ReadOnlyMemory<byte> payload)
     {
         if (player.Closed || player.LeavingArea || !Decode(payload.Span, out var channel, out var type)) return false;
-        if (channel != Channel || type != RequestType) return false;
+        if (channel != Channel || type is not (RequestType or ToggleType)) return false;
+        if (type == ToggleType) setCapture?.Invoke(player, null);
         string json = Report(player);
         if (!player.Closed && !player.LeavingArea)
             await Program.Send(player, InstanceRulesets.Data(Ruleset, Encode(json)), "Domination champion report");
@@ -53,6 +60,7 @@ internal static class ChampionPanel
         await player.Commands!.Reply($"Champion: {m.Variety?.Name ?? "Champion"} (Lv {m.Level}, {m.Rarity}) — "
             + $"生命 {m.Life:N0}/{m.MaxLife:N0}");
         foreach (string line in affixes) await player.Commands!.Reply(line);
+        await player.Commands!.Reply($"Domination capture: {(captureEnabled?.Invoke(player) == true ? "on" : "off")}.");
         await player.Commands!.Reply("Full stats: Alt+J (LECE champion panel).");
     }
 
@@ -60,8 +68,9 @@ internal static class ChampionPanel
     {
         using var scope = ProjectileMutation(player, advance: false);
         var champion = Champion(player);
+        bool enabled = captureEnabled?.Invoke(player) == true;
         if (champion is null)
-            return "{\"Name\":\"\",\"Level\":0,\"Rarity\":\"\",\"Lines\":[]}";
+            return $"{{\"Name\":\"\",\"Level\":0,\"Rarity\":\"\",\"Lines\":[],\"CaptureEnabled\":{(enabled ? "true" : "false")}}}";
         var m = champion.Monster;
         var e = m.Effects;
         var lines = new List<string> { "── 词缀 · Affixes ──" };
@@ -96,6 +105,9 @@ internal static class ChampionPanel
             lines.AddRange(effects);
         }
 
+        var wrapped = new List<string>(lines.Count);
+        foreach (string line in lines) wrapped.AddRange(Wrap(line, MaxColumns));
+
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer))
         {
@@ -103,13 +115,44 @@ internal static class ChampionPanel
             w.WriteString("Name", m.Variety?.Name ?? "Champion");
             w.WriteNumber("Level", m.Level);
             w.WriteString("Rarity", m.Rarity.ToString());
+            w.WriteBoolean("CaptureEnabled", enabled);
             w.WriteStartArray("Lines");
-            foreach (string line in lines.Take(MaxLines)) w.WriteStringValue(line);
+            foreach (string line in wrapped.Take(MaxLines)) w.WriteStringValue(line);
             w.WriteEndArray();
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
+
+    /// <summary>Split long display lines so the client's fixed-height labels never wrap into the next row.</summary>
+    static IEnumerable<string> Wrap(string line, int maxColumns)
+    {
+        int start = 0;
+        while (start < line.Length)
+        {
+            int width = 0, i = start, split = -1;
+            while (i < line.Length)
+            {
+                int w = CharColumns(line[i]);
+                if (width + w > maxColumns) break;
+                width += w;
+                if (IsBreak(line[i])) split = i;
+                i++;
+            }
+            if (i == line.Length)
+            {
+                yield return line[start..].TrimEnd();
+                break;
+            }
+            int end = split > start + 1 ? split + 1 : i;
+            yield return line[start..end].TrimEnd();
+            start = end;
+            while (start < line.Length && line[start] == ' ') start++;
+        }
+    }
+
+    static bool IsBreak(char c) => c is ' ' or ',' or ';' or '，' or '、' or '；' or '：' or ')';
+    static int CharColumns(char c) => c >= 0x2E80 ? 2 : 1;
 
     /// <summary>Human-readable affix line from its Mods.dat row and values (Stats.dat names).</summary>
     static string DescribeAffix(ItemMod mod)
