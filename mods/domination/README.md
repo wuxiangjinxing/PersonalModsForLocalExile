@@ -1,6 +1,7 @@
 # Domination (`domination`)
 
-A LocalExile pure server-side script mod for the **Scion** (Characters.dat row 2).
+A LocalExile server-side script mod for the **Scion** (Characters.dat row 2), with an
+optional LECE client panel for inspecting the captured champion.
 
 When a Scion uses **Dominating Blow** or **Absolution**, including the alternate
 ("of Inspiring") versions, a marked enemy that dies is raised as a **permanent
@@ -30,8 +31,9 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   the in-game panel showing the champion's name, level, rarity, inherited affixes, current
   life/energy shield, attack/cast/movement speed, resistances, physical reduction, hidden
   scaling, shrine buffs and every non-zero inherited stat. The panel has Previous/Next paging,
-  Refresh, and Close; it reloads on area change and reconnects. `/champion` prints a short
-  summary in chat and reminds you of the hotkey.
+  Refresh, and Close; it closes and clears its cached report on area change or disconnect, and
+  requests a fresh snapshot every time it is opened. `/champion` prints a short summary in chat
+  and reminds you of the hotkey.
 - **Capture switch:** Scions can use `/domination on`, `/domination off`,
   `/domination status`, or `/domination` to toggle. The setting is saved per
   character and defaults to on. While off, existing champions keep fighting and
@@ -65,7 +67,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 ## Core requirements
 
 Apply `core-hooks.patch` to the LocalExile source tree (it changes only
-``src/GameServer.Gateway`, `Modules/Core/Game` and the modding documentation) and rebuild
+`src/GameServer.Gateway`, `Modules/Core/Game` and the modding documentation) and rebuild
 `GameServer.Gateway.dll` and `game.dll`, then copy them to `app/` and
 `Modules/Core/Game/bin/` respectively. No client bundle or dat patch is needed; the optional
 attributes panel uses LECE (`LocalExile-ClientExtender`) and its bundled SDK.
@@ -75,11 +77,13 @@ attributes panel uses LECE (`LocalExile-ClientExtender`) and its bundled SDK.
 Copy this folder to `<LocalExile>/Mods/Binaries/domination/` and restart the Gateway
 (or run `/mod_reload domination`). No settings file is required.
 
-For the **Alt+J champion attributes panel** (optional, requires LECE 1.7.0+ in the client):
-build `Client/Domination.Client.csproj` (it outputs `domination.Client.dll` and a copy of
-`mod.json` into `<LocalExile>/Client/Mods/domination/`), enable `domination` in the client's
-LECE mod list, and restart the client. The server half works without the client plugin;
-`/champion` remains available as a chat fallback.
+For the **Alt+J champion attributes panel** (optional, requires LECE 1.7.0+ on build
+3.29.3d / 3.29.3c): build `Client/Domination.Client.csproj` — it outputs `domination.Client.dll`
+and a copy of `mod.json` into `<LocalExile>/Client/Mods/domination/` (override the install
+location with `-p:LocalExileSdkPath=...` or `-p:ModClientOutput=...` when building on another
+machine). Then enable `domination` in the client's LECE mod list and restart the client.
+The server half works without the client plugin; `/champion` remains available as a chat
+fallback.
 
 ### Experimental species modifier inheritance
 
