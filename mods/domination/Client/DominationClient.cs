@@ -178,9 +178,10 @@ public sealed class DominationClient : IClientMod
         bool inherited = false;
         foreach (string raw in report.Lines)
         {
-            if (raw.StartsWith("──", StringComparison.Ordinal))
+            bool separator = raw.StartsWith("──", StringComparison.Ordinal);
+            if (separator)
                 inherited = raw.Contains("Inherited stats", StringComparison.Ordinal);
-            bool stat = inherited;
+            bool stat = inherited && !separator;
             int nameEnd = -1;
             if (stat)
             {
@@ -281,7 +282,7 @@ public sealed class DominationClient : IClientMod
     void Render()
     {
         if (window is null) return;
-        if (title is not null) title.Text = "Domination Champion";
+        if (title is not null) title.Text = "";
         if (subtitle is not null)
         {
             subtitle.Text = report is null ? "正在读取冠军属性……"
@@ -409,8 +410,9 @@ public sealed class DominationClient : IClientMod
         b.AppendLine("\t\t\"Art/2DArt/UIImages/Common/OrnateLeft\", \"Art/2DArt/UIImages/Common/OrnateRight\",");
         b.AppendLine("\t\t\"Art/2DArt/UIImages/Common/OrnateBottomLeft\", \"Art/2DArt/UIImages/Common/OrnateBottom\", \"Art/2DArt/UIImages/Common/OrnateBottomRight\";");
         b.AppendLine("\tborder_position = inside;");
-        Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "Domination Champion");
-        Label("champion_subtitle", 30, 56, 660, 30, "MiddleCentre", "");
+        // Empty anchor kept at the frame origin (PlaceRow derives rootX/rootY from its rect).
+        Label("champion_title", 30, 20, 660, 32, "MiddleCentre", "");
+        Label("champion_subtitle", 30, 34, 660, 30, "MiddleCentre", "");
         // Compact defaults; inherited-stat rows are moved/resized at runtime to reserve two text lines.
         for (int i = 0; i < LabelCount; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
         Button("prev", 48, 476, 90, "Previous");
