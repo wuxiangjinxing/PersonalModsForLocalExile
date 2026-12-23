@@ -1,0 +1,37 @@
+{
+  "id": "remote-stash",
+  "name": "远程仓库 (Remote Stash)",
+  "description": "Adds an Open Stash button to the character inventory toolbar (LECE), letting you access your personal stash from any area. /stash [open|close|toggle] also works.",
+  "author": "caoli",
+  "version": "1.0.3",
+  "compatibleClientVersions": [
+    "0.9.0-beta",
+    "0.9.1-beta"
+  ],
+  "kind": "script",
+  "depends": [
+    "Game"
+  ],
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "remote-stash.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "remote-stash",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "remote-stash"
+    }
+  }
+}

@@ -54,6 +54,25 @@
       "path": "mods/domination",
       "type": "script",
       "settings": false
+    },
+    {
+      "id": "remote-stash",
+      "name": "远程仓库 (Remote Stash)",
+      "author": "caoli",
+      "description": "Adds an Open Stash button to the character inventory toolbar (LECE), letting you access your personal stash from any area. /stash [open|close|toggle] also works.",
+      "version": "1.0.3",
+      "kind": "script",
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.9.0-beta",
+        "0.9.1-beta"
+      ],
+      "path": "mods/remote-stash",
+      "type": "script",
+      "settings": false
     }
   ]
 }

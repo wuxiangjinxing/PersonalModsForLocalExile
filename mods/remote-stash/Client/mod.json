@@ -1,0 +1,10 @@
+{
+  "id": "remote-stash",
+  "name": "远程仓库 (Remote Stash)",
+  "version": "1.0.3",
+  "author": "caoli",
+  "description": "Adds an Open Stash button to the character inventory toolbar (LECE), letting you access your personal stash from any area.",
+  "sdkVersionRange": ">=1.7.0 <2.0.0",
+  "assembly": "remote-stash.Client.dll",
+  "enabled": true
+}
