@@ -111,8 +111,8 @@ internal static class ChampionPanel
             lines.AddRange(effects);
         }
 
-        // Send unwrapped lines; the LECE client measures them with the real game font (MeasureText)
-        // and wraps to the label's exact pixel width so long stats never overflow into the next row.
+        // Send unwrapped lines; the LECE client wraps them with a conservative per-glyph pixel estimate
+        // and gives inherited-stat rows two text lines of height so native wrapping never overlaps the next row.
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer))
         {
