@@ -61,7 +61,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.6, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.2.7, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.
@@ -71,20 +71,28 @@ in [`core-hooks.patch`](core-hooks.patch).
 - `Client/DominationClient.cs` + `Client/Domination.Client.csproj` + `Client/Directory.Build.props`
   — the LECE client plugin that draws the Alt+J panel.
 - `core-hooks.patch` — diff of the core changes in LocalExile-source (base
-  `4069a1d2c9633117458759676ef5ed8f7b8a3d65` / v0.9.1-beta) required by this mod.
+  `52c6abe68213558716ecbf028baaced60bdbeee1`, upstream `main` on 2026-12-23) required by this mod.
+- `core-hooks-4069a1d.patch` — previous full core patch for the older
+  `4069a1d2c9633117458759676ef5ed8f7b8a3d65` (v0.9.1-beta) baseline, kept for source trees that
+  still use it.
 
 ## Core requirements
 
 `mod.json` declares a dependency on `Game`, but the generic hooks this mod uses are not in
 upstream LocalExile. Apply `core-hooks.patch` to your LocalExile source tree first. The full
-patch is made against `4069a1d` (v0.9.1-beta) and touches only `src/GameServer.Gateway`,
-`Modules/Core/Game` and the modding documentation:
+patch is made against upstream `main` commit `52c6abe` and touches only
+`src/GameServer.Gateway`, `Modules/Core/Game` and the modding documentation:
 
 ```sh
 cd <LocalExile-source>
 git apply --check <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks.patch
 git apply <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks.patch
 ```
+
+If your local source tree is still on the older `4069a1d` (v0.9.1-beta) baseline, either update
+to `52c6abe` first and apply `core-hooks.patch`, or apply `core-hooks-4069a1d.patch` instead.
+`git apply --3way` against a newer `main` is not supported; if `git apply --check` reports
+conflicts, verify that your tree matches the pinned baseline above.
 
 If your source tree already has an earlier version of the Domination core hooks, apply the
 incremental patches in the order listed below instead of the full patch.

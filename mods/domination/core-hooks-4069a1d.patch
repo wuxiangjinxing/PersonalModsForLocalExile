@@ -1,0 +1,979 @@
+diff --git a/Agents/docs/dev/modding.md b/Agents/docs/dev/modding.md
+index a5850c9..c6c46d0 100644
+--- a/Agents/docs/dev/modding.md
++++ b/Agents/docs/dev/modding.md
+@@ -244,6 +244,7 @@ in the leagues that list it, then a listed mod's; the other mods' run in every l
+ | `MonsterName` | a monster object is being created for a player (`variety`, `rarity`, `level`, `friendly`, current name) | return a non-empty name to override what the client shows |
+ | `OwnedKillCountsAsYours` | a monster dies to the player's minion, totem, trap, or mine | return `true` to credit the kill as the player's own (on-kill effects, charges, kill events) |
+ | `CorpseRaisable` | Raise Spectre / Raise Zombie / corpse-raising minion skills check a corpse (`player`, `corpse`, `family`) | `true` or `false` overrides eligibility; `null` keeps the game's default rules |
++| `HitSummonRules` | Dominating Blow, Absolution or a Vaal version is about to mark or raise an enemy (`player`, `effect`: the skill's GrantedEffects id) | a `HitSummonRule`: `SameSpecies` raises the defeated enemy's own monster type, `Permanent` gives the minion no duration, `InheritMods`/`InheritRarity` keep the enemy's modifiers and rarity, `AllowUnique` lets a Unique enemy be marked and raised; `null` keeps the game's rules |
+ | `MonsterHitTaken` | a monster hit lands. `Incoming` gives damage by type before avoidance, `Taken` gives it after mitigation, and `Damage` counts life and energy shield lost | |
+ | `PlayerDamageOverTime` | a typed damage tick reaches the player's resources. Amounts include mitigation and precede energy shield and life allocation | |
+ | `MonsterHitDealt` | a hit is applied to a monster (under the combat lock). `Damage` is the post-mitigation hit total before life/ES clamping, `LifeLost`/`ShieldLost` are actual resources removed, `Physical`/`Fire`/`Cold`/`Lightning`/`Chaos` apportion `Damage` when typed, and `Critical`/`DirectPlayerHit`/`KillingBlow`/`Reflected` classify the hit | |
+diff --git a/Modules/Core/Game/Monster/GolemCombat.cs b/Modules/Core/Game/Monster/GolemCombat.cs
+index afcd1df..8aa44d1 100644
+--- a/Modules/Core/Game/Monster/GolemCombat.cs
++++ b/Modules/Core/Game/Monster/GolemCombat.cs
+@@ -176,7 +176,8 @@ public static partial class Game
+         var inheritedShield = NecromanticShieldStats(player, g.Player);
+         double regen = (g.Definition.IsGolem ? g.Definition.Kind == "Stone" ? .02 : .01 : 0) +
+             (Player(Stat.MinionLifeRegenerationRatePerMinutePct) + Own(Stat.MinionLifeRegenerationRatePerMinutePct)
+-                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct) + BannerAllyRegeneration(player, m, now)
++                + GolemStat(g.Auras, Stat.LifeRegenerationRatePerMinutePct)
++                + g.InheritedMods.Effects[Stat.LifeRegenerationRatePerMinutePct] + BannerAllyRegeneration(player, m, now)
+                 + (inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) ?? 0)
+                 + (MonsterOnLowLife(m)
+                     ? inheritedShield?.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePctWhenOnLowLife) ?? 0 : 0)
+@@ -471,7 +472,7 @@ public static partial class Game
+         int targetRadius = Math.Max(0, LivingCollision.Size(target.M));
+         if (spectre && distance > (m.Variety?.AttackRange ?? 8) + targetRadius
+             && g.Abilities.FirstOrDefault(a => a.Effect == SpectrePhaseRun && GolemReady(g, a, now)
+-                && GolemUsable(g, a)) is { } phaseRun)
++                && GolemUsable(player, g, a)) is { } phaseRun)
+         {
+             GolemReserveLocked(player, g, phaseRun, 0, null, here, now);
+             return;
+@@ -486,7 +487,7 @@ public static partial class Game
+                 || spectre && SpectreUtilityAction(a.Effect) || AscendedSentinelTrigger(a.Effect))
+                 && (!AscendedDominanceTeleport(a.Effect)
+                     || distance > GolemStat(a.Stats, Stat.TeleportAdditionalDistanceBetweenSelfAndTarget) + targetRadius)
+-                && GolemUsable(g, a) && GolemReady(g, a, now)
++                && GolemUsable(player, g, a) && GolemReady(g, a, now)
+                 && (a.Effect != CannibalCremation || cremationCorpse.Value is not null)
+                 && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance) && SpectreCanSpendLife(g, a))
+                 && (a.Effect == CannibalCremation || distance <= a.Attack.Range + LivingCollision.Size(target.M)
+@@ -520,7 +521,7 @@ public static partial class Game
+                 if (Dist(owner, retreat) <= ownerRange) GolemMoveLocked(player, g, retreat, now);
+                 return;
+             }
+-            double range = g.Abilities.Where(a => GolemUsable(g, a)
++            double range = g.Abilities.Where(a => GolemUsable(player, g, a)
+                 && (!spectre || SpectreActionAllowed(player, g, a, defensive, pairedCannibal, distance))).Select(a => a.Attack.Range).DefaultIfEmpty(8).Min();
+             double desiredRatio = distance > 0 ? (clearShot ? Math.Max(0, range - 2) / distance : 0) : 0;
+             double f = Math.Clamp(desiredRatio, 0, 1);
+@@ -550,8 +551,9 @@ public static partial class Game
+     // Standard skeletons carry 10844 (MonsterQuickDodgeRunUnarmed); Statue/Mannequin skins carry 10857 (MonsterQuickDodgeRun).
+     static bool IsSkeletonDashEffect(int effect) => effect is 10844 or 10857;
+ 
+-    static bool GolemUsable(GolemState.Golem g, GolemState.Ability a) =>
+-        g.Definition.Kind == "Phantasm" ? a.Effect is 9427 or 9428
++    static bool GolemUsable(Player player, GolemState.Golem g, GolemState.Ability a) =>
++        player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true ? true
++        : g.Definition.Kind == "Phantasm" ? a.Effect is 9427 or 9428
+         : g.Definition.Kind == "Absolution" ? a.Effect is 11994 or 11995
+         : g.Definition.Kind == "VaalAbsolution" ? a.Effect is not (AscendedAbsolutionDelayedBlast or AscendedAbsolutionEmerge)
+         : g.Definition.Kind == "VaalDomination" ? a.Effect is not (AscendedDominanceSlam or AscendedDominanceCelestialSlam)
+@@ -1495,6 +1497,9 @@ public static partial class Game
+         return MinionHazardDamage(player, g, now, intrinsicDamagePerSecond, area);
+     }
+ 
++    static double CapturedMapBossDamageFactor(GolemState.Golem g) =>
++        Math.Max(0, 1 + g.InheritedMods.Effects[MonsterModCatalog.MapHiddenDamageStat] / 100d);
++
+     static (double DamagePerSecond, double UnitDamagePerSecond, int NormalDamageIncrease) MinionHazardDamage(
+         Player player, GolemState.Golem g, double now, double intrinsicDamagePerSecond, bool area,
+         IReadOnlyDictionary<uint, int>? ownerStats = null)
+@@ -1512,6 +1517,7 @@ public static partial class Game
+             * HeraldLifeReservationDamageMore(player, HeraldAuraForMinion(player, g), ownerStats)
+             * (g.Monster is { } self && MonsterOnLowLife(self) ? Math.Max(0, 1 + GolemStat(ownerStats, Stat.MinionDamagePlusPctFinalWhileOnLowLifeFromCatarinaBloodline) / 100d) : 1);
+         double increasedMultiplier = Math.Max(0, 1 + normalIncrease / 100.0);
++        more *= CapturedMapBossDamageFactor(g);
+         double factor = increasedMultiplier * more;
+         return (intrinsicDamagePerSecond * factor,
+             intrinsicDamagePerSecond * more, normalIncrease);
+@@ -1661,7 +1667,7 @@ public static partial class Game
+         double doedre = currentPlayer.TryGetValue(Stat.DoedreAuraDamagePlusPctFinal, out int penalty)
+             ? Math.Max(0, 1 + penalty / 100d) : DoedreSewers.MinionDamageFactor(player);
+         double ailmentFactor = doedre * MinionTacticsDamage(player, g, id, target, now)
+-            * MapMinionDamageFactor(player) * deliveryMore;
++            * MapMinionDamageFactor(player) * deliveryMore * CapturedMapBossDamageFactor(g);
+         bool chilled = target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0;
+         bool fullLife = MonsterOnFullLife(g.Monster);
+         bool controlledBlaze = supported.Stats.ContainsKey(Stat.SupportRecentIgnitesDamagePerRecentIgnitePlusPctFinal)
+diff --git a/Modules/Core/Game/Monster/GolemDamage.cs b/Modules/Core/Game/Monster/GolemDamage.cs
+index 9d605d2..f997400 100644
+--- a/Modules/Core/Game/Monster/GolemDamage.cs
++++ b/Modules/Core/Game/Monster/GolemDamage.cs
+@@ -1398,6 +1398,16 @@ public static partial class Game
+             SummonBodyDiesLocked(player, g, shown: true, now);
+             ShowFallenSpectreLocked(player, g, now);
+         }
++        // A mod's same-species raise keeps the captured monster's soul: killed by enemies (not dismissed, consumed or
++        // lost with its owner) it reforms at its owner's side after a short delay, and stays in the save while waiting.
++        if (double.IsPositiveInfinity(g.ReviveAt) && canReform && !ownerConsumed && player.PlayerLife > 0
++            && player.Summons.Fighters.GetValueOrDefault(g.Id) == g
++            && player.Summons.Definitions.GetValueOrDefault(g.Id) is { KeepsRaisedLevel: true, Persistent: true })
++        {
++            g.ReviveAt = now + RaisedChampionReviveSeconds;
++            player.Summons.RefreshAt = 0;
++            player.Minions.StatRevision++;
++        }
+         player.Golems.RefreshAt = 0;
+         if (emitLife)
+             player.Minions.OutputQueue.Add(new([], "golem died", g.Id, g.Monster, PlayerMinions.OutputKind.Life));
+diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
+index bcbcb77..8b9dfe7 100644
+--- a/Modules/Core/Game/Monster/HitSummons.cs
++++ b/Modules/Core/Game/Monster/HitSummons.cs
+@@ -5,6 +5,8 @@ using GameServer.Core.Protocol.Login;
+ public static partial class Game
+ {
+     sealed record HolyArmamentTarget(uint Id, SpawnedMonster Monster);
++    /// <summary>Characters.dat row of the Scion, the one class whose same-species raise uses the champion slot.</summary>
++    const int ScionClassRow = 2;
+     static readonly RuleTable<Player, Dictionary<ushort, HolyArmamentTarget>> HolyArmamentTargets = new();
+     static readonly RuleTable<SpawnedMonster, object> HitMarkedMonsters = new();
+     static readonly RuleTable<GameArea, object> IndexedHitMarkAreas = new();
+@@ -30,16 +32,21 @@ public static partial class Game
+     static bool IsAbsolutionHitSpell(Player player, int effect) =>
+         SkillsFor(player).EffectId(effect) is "Absolution" or "AbsolutionAltX";
+ 
+-    static SummonCatalog.Definition? HitSummonDefinition(string? effect, MonsterRarity rarity = MonsterRarity.Normal) => effect switch
++    static SummonCatalog.Definition? HitSummonDefinition(string? effect, MonsterRarity rarity = MonsterRarity.Normal)
+     {
+-        "Absolution" or "AbsolutionAltX" => new(effect, "Absolution", "Metadata/Monsters/TemplarJudge/AbsolutionTemplarJudge",
+-            Stat.BaseMaxNumberOfAbsolutionSentinels, 0),
+-        "DominatingBlow" or "DominatingBlowAltX" => new(effect, "Dominating" + rarity,
+-            "Metadata/Monsters/Axis/AxisEliteSoldierDominatingBlow", Stat.Of("base_max_number_of_dominated_" + rarity.ToString().ToLowerInvariant() + "_monsters"), 0),
+-        "HolyStrike" => new(effect, "HolyArmament", "Metadata/Monsters/AnimatedItem/HolyStrikeAnimatedWeapon",
+-            Stat.BaseHolyStrikeMaximumNumberOfAnimatedWeapons, Stat.HolyStrikeMaximumNumberOfAnimatedWeapons, Targetable: false),
+-        _ => null,
+-    };
++        // A dominated Unique shares the Rare family: there is no unique dominated-monster limit stat.
++        var tier = rarity == MonsterRarity.Unique ? MonsterRarity.Rare : rarity;
++        return effect switch
++        {
++            "Absolution" or "AbsolutionAltX" => new(effect, "Absolution", "Metadata/Monsters/TemplarJudge/AbsolutionTemplarJudge",
++                Stat.BaseMaxNumberOfAbsolutionSentinels, 0),
++            "DominatingBlow" or "DominatingBlowAltX" => new(effect, "Dominating" + tier,
++                "Metadata/Monsters/Axis/AxisEliteSoldierDominatingBlow", Stat.Of("base_max_number_of_dominated_" + tier.ToString().ToLowerInvariant() + "_monsters"), 0),
++            "HolyStrike" => new(effect, "HolyArmament", "Metadata/Monsters/AnimatedItem/HolyStrikeAnimatedWeapon",
++                Stat.BaseHolyStrikeMaximumNumberOfAnimatedWeapons, Stat.HolyStrikeMaximumNumberOfAnimatedWeapons, Targetable: false),
++            _ => null,
++        };
++    }
+ 
+     static void QueueHolyArmamentLocked(Player player, uint id, SpawnedMonster monster, ushort source)
+     {
+@@ -61,23 +68,32 @@ public static partial class Game
+         if (skill is null || GolemStat(skill, Stat.BaseMaxNumberOfAbsolutionSentinels) + GolemStat(skill, Stat.BaseMaxNumberOfDominatedNormalMonsters) <= 0
+             || !monster.Hostile || player.PlayerLife == 0) return;
+         var gem = SupportedSkill(player, source);
+-        var definition = HitSummonDefinition(SkillsFor(player).EffectId(gem.Effect));
++        string? effectId = SkillsFor(player).EffectId(gem.Effect);
++        var definition = HitSummonDefinition(effectId);
+         if (definition is null || !gem.RequirementsMet) return;
+         if (definition.Family.StartsWith("Dominating", StringComparison.Ordinal)
+             && (monster.Effects[Stat.CannotBeDominated] > 0 || monster.Effects[Stat.CannotBeConvertedOrDominated] > 0)) return;
+         var pair = player.Area.Monsters.FirstOrDefault(p => ReferenceEquals(p.Value, monster));
+         if (pair.Value is null) return;
+         bool absolution = definition.Family == "Absolution";
++        var rule = GameEvents.ResolveHitSummonRule(player, effectId);
++        if (rule?.SuppressCapture == true && rule.HealChampionOnKillPct <= 0) return;
+         bool rarityQualifies = monster.Rarity == MonsterRarity.Unique || absolution && monster.Rarity == MonsterRarity.Rare;
+-        if (rarityQualifies && random.Next(100) < GolemStat(skill,
+-                absolution ? Stat.AbsolutionBlastChanceToSummonOnHittingRareOrUniquePct : Stat.DominatingBlowChanceToSummonOnHittingUnqiuePct))
+-            player.Summons.HitSummons.Add(new(pair.Key, monster, source, gem.Effect, gem.SourceGem, false));
+-        if (monster.Rarity == MonsterRarity.Unique) return;
++        if (rarityQualifies && rule?.SuppressCapture != true)
++        {
++            bool rolled = random.Next(100) < GolemStat(skill,
++                absolution ? Stat.AbsolutionBlastChanceToSummonOnHittingRareOrUniquePct : Stat.DominatingBlowChanceToSummonOnHittingUnqiuePct);
++            // A Scion's same-species raise comes only from a slain enemy: the game's chance to summon a sentinel
++            // straight from hitting a Unique (or a Rare, for Absolution) is disabled for Scions.
++            if (rolled && player.Character.ClassRow != ScionClassRow)
++                player.Summons.HitSummons.Add(new(pair.Key, monster, source, gem.Effect, gem.SourceGem, false));
++        }
++        if (monster.Rarity == MonsterRarity.Unique && rule?.AllowUnique != true) return;
+         var playerStats = PlayerStatValues(player);
+         double duration = SkillDurationModifiers.Seconds(GolemStat(skill, Stat.BaseSkillEffectDuration),
+             playerStats.GetValueOrDefault, n => GolemStat(skill, n));
+         player.Summons.HitMarks[(pair.Key, source)] = new(monster, source, gem.Effect, gem.SourceGem, now + duration)
+-            { PlayerConsumesCorpse = playerConsumesCorpse };
++            { PlayerConsumesCorpse = playerConsumesCorpse, HealOnly = rule?.SuppressCapture == true };
+         player.Area.Buffs.Set(pair.Key, new(absolution ? (ushort)1868 : (ushort)107, player.Id, source,
+             U68: Buff.Seconds(duration)));
+         HitMarkedMonsters.AddOrUpdate(monster, HitMarkPresent);
+@@ -96,10 +112,31 @@ public static partial class Game
+     static void QueueMarkedDeath(Player player, uint id, SpawnedMonster monster, double now)
+     {
+         if (player.Summons.HitMarks.Count == 0) return;
++        bool healed = false;
+         foreach (var (key, mark) in player.Summons.HitMarks.Where(p => p.Key.Id == id).ToArray())
+         {
+             player.Summons.HitMarks.Remove(key);
+-            if (!ReferenceEquals(mark.Monster, monster) || now >= mark.Until || monster.Rarity == MonsterRarity.Unique) continue;
++            if (!ReferenceEquals(mark.Monster, monster) || now >= mark.Until
++                || monster.Rarity == MonsterRarity.Unique
++                    && GameEvents.ResolveHitSummonRule(player, SkillsFor(player).EffectId(mark.Effect))?.AllowUnique != true) continue;
++            var rule = GameEvents.ResolveHitSummonRule(player, SkillsFor(player).EffectId(mark.Effect));
++            if (rule?.SuppressCapture == true)
++            {
++                if (!healed && rule.HealChampionOnKillPct > 0 && player.PlayerLife > 0)
++                {
++                    var champion = player.Summons.Fighters.Values.FirstOrDefault(g =>
++                        player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true
++                        && !g.Monster.Dead && g.Monster.Life > 0);
++                    if (champion is not null)
++                    {
++                        healed = true;
++                        RecoverMinionLifeLocked(player, champion,
++                            Math.Max(1L, (long)champion.Monster.MaxLife * Math.Clamp(rule.HealChampionOnKillPct, 0, 100) / 100));
++                    }
++                }
++                continue;
++            }
++            if (mark.HealOnly) continue;
+             player.Summons.HitSummons.Add(new(id, monster, mark.Source, mark.Effect, mark.Gem, true)
+                 { PlayerConsumesCorpse = mark.PlayerConsumesCorpse });
+         }
+@@ -128,14 +165,18 @@ public static partial class Game
+         foreach (var request in pending)
+         {
+             var gem = SupportedSkill(player, request.Source);
++            string? effectId = SkillsFor(player).EffectId(gem.Effect);
++            bool livingLightning = request.Kind == LivingLightningFamily;
++            var rule = request.Kind.Length == 0 ? GameEvents.ResolveHitSummonRule(player, effectId) : null;
+             var definition = request.Kind switch
+             {
+-                "Phantasm" => PhantasmDefinition(SkillsFor(player).EffectId(gem.Effect) ?? ""),
++                "Phantasm" => PhantasmDefinition(effectId ?? ""),
+                 LivingLightningFamily => LivingLightningDefinition(player, gem),
+-                _ => HitSummonDefinition(SkillsFor(player).EffectId(gem.Effect),
+-                    request.ConsumeCorpse ? request.Monster.Rarity : MonsterRarity.Normal),
++                _ => HitSummonDefinition(effectId,
++                    request.ConsumeCorpse || rule?.InheritRarity == true ? request.Monster.Rarity : MonsterRarity.Normal),
+             };
+-            bool livingLightning = request.Kind == LivingLightningFamily;
++            if (rule?.SuppressCapture == true) continue;
++            if (definition is not null && rule?.Permanent == true) definition = definition with { Persistent = true };
+             bool MatchesSource(SupportedGem candidate) => request.WornGrant is { } grant
+                 ? candidate.WornGrant == grant
+                 : candidate.SourceGem is not null && request.Gem is not null
+@@ -146,6 +187,7 @@ public static partial class Game
+                     || request.Weapon is null && player.Area.Monsters.GetValueOrDefault(request.Target) != request.Monster
+                     || request.ConsumeCorpse && (!request.Monster.Dead || request.Monster.CorpseConsumed || request.Monster.Ailments.Shattered))
+                     return false;
++                if (request.Kind.Length == 0 && GameEvents.ResolveHitSummonRule(player, effectId)?.SuppressCapture == true) return false;
+                 var current = SupportedSkill(player, request.Source);
+                 return MatchesSource(current) && SameTriggerSource(gem, current)
+                     && (request.Kind is not ("Phantasm" or LivingLightningFamily)
+@@ -158,7 +200,10 @@ public static partial class Game
+             int limit = SummonLimit(player, definition, effectiveGem);
+             if (limit <= 0) continue;
+             var alive = player.Summons.Fighters.Values.Where(g => g.Definition.Kind == definition.Family && !g.Monster.Dead && g.Monster.Life > 0).ToArray();
+-            if (alive.Length >= limit && definition.Family == "Absolution")
++            // Only a Scion's same-species raise replaces the old champion with the new catch; every other class keeps
++            // the game's original Absolution behaviour (at the limit the cast refreshes the oldest sentinel).
++            bool replacesOldChampion = definition.KeepsRaisedLevel && player.Character.ClassRow == ScionClassRow;
++            if (alive.Length >= limit && definition.Family == "Absolution" && !replacesOldChampion)
+             {
+                 var sameSource = alive.Where(g => g.Definition.Effect == gem.Effect && g.Source == request.Source).ToArray();
+                 if (sameSource.Length > 0)
+@@ -175,18 +220,142 @@ public static partial class Game
+             int copies = livingLightning
+                 ? Math.Clamp(GolemStat(effectiveGem.Stats, Stat.LivingLightningNumberOfMinionsToSpawn), 1, limit)
+                 : 1;
++            bool dominating = definition.Family.StartsWith("Dominating", StringComparison.Ordinal);
++            // A mod's rule keeps the enemy's own body and modifiers; Dominating Blow already did so for the
++            // modifiers of a consumed corpse.
++            bool inheritMods = rule?.InheritMods == true || dominating && request.ConsumeCorpse;
++            bool inheritRarity = rule?.InheritRarity == true || dominating && request.ConsumeCorpse;
++            // Species stats are applied separately when the hostile spawns. Keep their original rolls
++            // for a same-species raise, without copying map, shrine or encounter effects.
++            IEnumerable<ItemMod> inheritedRows = rule?.InheritMods == true
++                ? request.Monster.Mods.Mods : request.Monster.Mods.Affixes;
++            if (rule?.SameSpecies == true && rule.InheritMods && request.Monster.Mods.SpeciesFixedMods.Count > 0
++                && Monsters.AreaTier(player.Layout.Id, player.Layout.Hash, MapDevices.IsMapArea(player.Layout.Hash)) >= 3)
++            {
++                var existing = inheritedRows.Select(m => m.Hash).ToHashSet();
++                inheritedRows = inheritedRows.Concat(request.Monster.Mods.SpeciesFixedMods.Where(m => existing.Add(m.Hash)));
++            }
++            // A raised champion never dies for loot or experience: strip reward-only stats from the inherited rows
++            // first so both the client's object magic properties and the resulting effects stay combat-only.
++            if (rule?.FilterEnemyOnlyMods == true)
++                inheritedRows = inheritedRows.Select(StripRewardStats).Where(m => m.Values.Any(v => v != 0));
++            var inheritedMods = inheritMods
++                ? MonsterModRolls.Create(inheritedRows.ToArray(),
++                    request.Monster.Mods.NameWords, request.Monster.Rarity,
++                    Math.Clamp(SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level), 1, 100)) : null;
++            // Snapshot only the actual map-boss scaling, excluding other map and encounter effects.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty"))
++            {
++                var source = request.Monster.Mods.Effects;
++                var effects = inheritedMods.Effects;
++                foreach (uint stat in new[] { MonsterModCatalog.MapHiddenLifeStat, MonsterModCatalog.MapHiddenDamageStat })
++                    effects = effects.Plus(stat, source[stat] - effects[stat]);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
++            // Map effects are separate from the monster's rolled mods. Reconstruct the same
++            // map grants used at hostile spawn, retaining only combat stats for the champion.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.AppliedSources.Contains("MapMods") && MapModsOf(player) is { } captureMap)
++            {
++                var mapStats = MapMonsterEffects(captureMap, LeagueFor(player));
++                bool bossMapGrant = request.Monster.Mods.AppliedSources.Contains("MapBossDifficulty")
++                    || request.Monster.Rarity == MonsterRarity.Unique
++                    && captureMap.Get(Stat.MapPacksAreMechanicalTotems) > 0
++                    && !MapDevices.IsMapArea(player.Layout.Hash)
++                    && request.Monster.Variety is { } capturedVariety
++                    && Packs.For(player.Layout.Id)?.Bosses.Contains(capturedVariety.Row) == true;
++                if (bossMapGrant)
++                    foreach (var (stat, value) in MapBossEffects(captureMap))
++                        mapStats[stat] = ActorScale.Saturate((long)mapStats.GetValueOrDefault(stat) + value);
++                int regen = request.Monster.Rarity switch
++                {
++                    MonsterRarity.Normal => captureMap.Get(Stat.MapNormalMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Magic => captureMap.Get(Stat.MapMagicMonsterLifeRegenerationRatePerMinutePct),
++                    MonsterRarity.Rare => captureMap.Get(Stat.MapRareMonsterLifeRegenerationRatePerMinutePct),
++                    _ => 0
++                };
++                mapStats[Stat.LifeRegenerationRatePerMinutePct] =
++                    ActorScale.Saturate((long)mapStats.GetValueOrDefault(Stat.LifeRegenerationRatePerMinutePct) + regen);
++                HashSet<uint> combatStats =
++                [
++                    Stat.MaximumLifePlusPct, Stat.DamagePlusPct, Stat.AttackSpeedPlusPct, Stat.BaseCastSpeedPlusPct,
++                    Stat.AttackAndCastSpeedPlusPct, Stat.BaseMovementVelocityPlusPct, Stat.BaseSkillAreaOfEffectPlusPct,
++                    Stat.LifeRegenerationRatePerMinutePct, Stat.BaseLifeRegenerationRatePerMinute,
++                    Stat.BaseAdditionalPhysicalDamageReductionPct, Stat.MaximumLifePctToAddAsMaximumEnergyShield,
++                    Stat.MonsterBaseBlockPct, Stat.BaseSpellBlockPct, Stat.BaseSpellSuppressionChancePct,
++                    Stat.BaseResistAllElementsPct, Stat.BaseFireDamageResistancePct, Stat.BaseColdDamageResistancePct,
++                    Stat.BaseLightningDamageResistancePct, Stat.BaseChaosDamageResistancePct,
++                    Stat.PhysicalDamagePctToAddAsFire, Stat.PhysicalDamagePctToAddAsCold,
++                    Stat.PhysicalDamagePctToAddAsLightning, Stat.PhysicalDamagePctToAddAsChaos,
++                    Stat.CriticalStrikeChancePlusPct, Stat.BaseCriticalStrikeMultiplierPlus, Stat.AccuracyRatingPlusPct,
++                    Stat.NumberOfChains, Stat.NumberOfAdditionalProjectiles, Stat.AlwaysPierce,
++                    Stat.BaseChanceToPoisonOnHitPct, Stat.BaseChanceToIgnitePct, Stat.BaseChanceToFreezePct,
++                    Stat.BaseChanceToShockPct, Stat.AllDamageCanPoison, Stat.AllDamageCanIgnite,
++                    Stat.AllDamageCanFreeze, Stat.AllDamageCanShock, Stat.AlwaysIgnite,
++                    Stat.DamagePlusPctWhenOnLowLife, Stat.AttackSpeedPlusPctWhenOnLowLife,
++                    Stat.CastSpeedPlusPctWhenOnLowLife, Stat.MovementVelocityPlusPctWhenOnLowLife,
++                    Stat.AddFrenzyChargeOnSkillHitPct, Stat.AddPowerChargeOnSkillHitPct, Stat.AddEnduranceChargeOnSkillHitPct,
++                    Stat.BasePoisonDurationPlusPct, Stat.EnemyPhysReductionPctPenaltyVsHit,
++                    Stat.ReduceEnemyElementalResistancePct, Stat.BaseCannotBeStunned
++                ];
++                var effects = inheritedMods.Effects;
++                foreach (var (stat, value) in mapStats)
++                    if (value != 0 && combatStats.Contains(stat)) effects = effects.Plus(stat, value);
++                inheritedMods = inheritedMods with { Effects = effects };
++            }
++            // Shrine stats are stored separately from rolled monster affixes. Retain only the
++            // shrine's own values, never the rest of the hostile monster's effect collection.
++            if (rule is { SameSpecies: true, InheritMods: true } && inheritedMods is not null
++                && request.Monster.Mods.ShrineBuffRows is { Count: > 0 } shrineRows)
++            {
++                var effects = inheritedMods.Effects;
++                foreach (ushort row in shrineRows.Distinct())
++                {
++                    var shrine = ShrineCatalog.All.Select(s => s.Monster)
++                        .FirstOrDefault(b => b is not null && b.BuffRow == row);
++                    if (shrine is null) continue;
++                    foreach (var (stat, value) in shrine.Stats)
++                        effects = effects.Plus(stat, stat == Stat.HasShrineEffect
++                            ? Math.Max(0, value - effects[stat]) : value);
++                }
++                inheritedMods = inheritedMods with { Effects = effects, ShrineBuffRows = shrineRows.ToArray() };
++            }
++            // Create(), map grants and shrines can add reward stats of their own (e.g. the rarity experience bonus).
++            // Remove them after all sources are merged so only combat stats remain on the champion.
++            if (rule?.FilterEnemyOnlyMods == true && inheritedMods is not null)
++                inheritedMods = inheritedMods with
++                {
++                    Effects = new MonsterModEffects(inheritedMods.Effects.Stats
++                        .Where(p => p.Value != 0 && !IsEnemyOnlyStat(p.Key))
++                        .ToDictionary(p => p.Key, p => p.Value))
++                };
++            MonsterRarity spawnRarity = inheritRarity ? request.Monster.Rarity : MonsterRarity.Normal;
++            MonsterCatalog.Variety? species = rule?.SameSpecies == true ? request.Monster.Variety : null;
++            // A Scion's same-species raise keeps the defeated enemy's own level: a level-1 monster must not rise as a
++            // level-28 minion just because the gem's required level is 28 (far above the area).
++            bool champion = species is not null && player.Character.ClassRow == ScionClassRow;
++            if (champion) definition = definition with { KeepsRaisedLevel = true };
+             for (int copy = 0; copy < copies && Current(); copy++)
+             {
++                // The champion slot is Scion-only and single: a new catch replaces the previous champion (whatever
++                // sentinel or domination family it was raised by), and a champion waiting to reform is dropped too.
++                if (champion)
++                {
++                    using (ProjectileMutation(player, advance: false, phase: "raised champion replacement"))
++                        foreach (var prior in player.Summons.Fighters.Values.Where(g =>
++                            player.Summons.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true).ToArray())
++                            RetireSummonWithDeathEffectsLocked(player, prior, now);
++                    if (!Current()) break;
++                }
+                 uint id = await SummonFighterCore(player, request.Source, definition,
+                     request.Monster.Walk.Position(now), current: Current, triggered: true,
+                     playerConsumesCorpse: request.PlayerConsumesCorpse,
+                     consumedCorpse: request.ConsumeCorpse ? request.Monster : null,
+                     preparedEquipment: request.Weapon is { } weapon ? new(0, null, new() { [2] = weapon }) : null,
+-                    inheritedMods: definition.Family.StartsWith("Dominating", StringComparison.Ordinal) && request.ConsumeCorpse
+-                        ? MonsterModRolls.Create(request.Monster.Mods.Affixes.ToArray(), request.Monster.Mods.NameWords,
+-                            request.Monster.Rarity, Math.Clamp(SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level), 1, 100)) : null,
+-                    rarity: definition.Family.StartsWith("Dominating", StringComparison.Ordinal) && request.ConsumeCorpse
+-                        ? request.Monster.Rarity : MonsterRarity.Normal);
++                    inheritedMods: inheritedMods, rarity: spawnRarity, forcedVariety: species,
++                    forcedActorLevel: champion ? request.Monster.Level : null);
++                if (id != 0 && definition.Persistent) SaveSummons(player);
+                 // The raise removes a corpse that was not created as one (SummonFighterCore); it is removed here only otherwise.
+                 if (id != 0 && request.ConsumeCorpse)
+                     ConsumeHitSummonCorpseLocked(player, request, removedByRaise: !request.Monster.CreatedAsCorpse && request.Monster.ObjectId != 0);
+@@ -194,6 +363,44 @@ public static partial class Game
+         }
+     }
+ 
++    /// <summary>Zero value slots backed by enemy-only reward stats; mixed mods keep their combat slots.</summary>
++    static ItemMod StripRewardStats(ItemMod mod)
++    {
++        if (Program.Items.Mods.ByHash(mod.Hash) is not { } row) return mod;
++        int[] values = mod.Values.ToArray();
++        bool changed = false;
++        for (int i = 0; i < values.Length && i < row.Stats.Count; i++)
++            if (values[i] != 0 && IsEnemyOnlyStat(row.Stats[i].Id))
++            {
++                values[i] = 0;
++                changed = true;
++            }
++        return changed ? mod with { Values = values } : mod;
++    }
++
++    /// <summary>Stats that only matter on a monster the player kills (drops, experience, flask charges, loot mods).</summary>
++    static bool IsEnemyOnlyStat(uint stat)
++    {
++        string name = Program.Stats.Name(stat);
++        if (name.Length == 0) return false;
++        return name.Contains("drop", StringComparison.Ordinal)
++            && !name.Contains("drop_tar", StringComparison.Ordinal)
++            && !name.Contains("drop_ground", StringComparison.Ordinal)
++            || name.Contains("experience", StringComparison.Ordinal)
++                && !name.Contains("experience_loss_on_death", StringComparison.Ordinal)
++                && !name.Contains("no_experience_monsters", StringComparison.Ordinal)
++            || name.Contains("flask_charge", StringComparison.Ordinal)
++            || name.Contains("loot", StringComparison.Ordinal)
++            || name.Contains("soul_eater", StringComparison.Ordinal)
++            || name.Contains("tre_+", StringComparison.Ordinal)
++            || name.Contains("item_rarity_+", StringComparison.Ordinal)
++            || name.Contains("item_quantity_+", StringComparison.Ordinal)
++            || name.Contains("gold", StringComparison.Ordinal)
++            || name.Contains("scarab", StringComparison.Ordinal)
++            || name.Contains("currency", StringComparison.Ordinal)
++            || name.Contains("divination_card", StringComparison.Ordinal);
++    }
++
+     static void ConsumeHitSummonCorpseLocked(Player player, SummonedMinions.HitSummon request, bool removedByRaise = false)
+     {
+         ConsumeSummonCorpseLocked(player, request.Monster, request.PlayerConsumesCorpse);
+diff --git a/Modules/Core/Game/Monster/Monsters.cs b/Modules/Core/Game/Monster/Monsters.cs
+index e91fbec..0cac697 100644
+--- a/Modules/Core/Game/Monster/Monsters.cs
++++ b/Modules/Core/Game/Monster/Monsters.cs
+@@ -1497,13 +1497,14 @@ public static partial class Game
+             var speciesRows = DaressoKaomEncounters.SelectGladiatorMods(player.Layout.Id, variety,
+                 MonsterCatalog.SpeciesModsForArea(variety, tier));
+             var nextEffects = mods.Effects;
++            IReadOnlyList<ItemMod> fixedMods = [];
+             if (speciesRows.Count > 0)
+             {
+-                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player));
++                var speciesEffects = MonsterModRolls.SpeciesEffects(speciesRows, AreaRng(player), out fixedMods);
+                 if (speciesEffects.Ids.Count > 0)
+                     nextEffects = nextEffects.Plus(speciesEffects);
+             }
+-            mods = mods with { Effects = nextEffects, SpeciesApplied = true };
++            mods = mods with { Effects = nextEffects, SpeciesApplied = true, SpeciesFixedMods = fixedMods };
+         }
+         int? wisps = extraMods?.SpawnAreaStats?.TryGetValue(MapWisps.CountStat, out int count) == true ? count : null;
+         mods = MapWisps.ApplyForSpawn(player, variety, mods, packId, x, y, revivedFrom, wisps);
+diff --git a/Modules/Core/Game/Monster/SentinelOwnership.cs b/Modules/Core/Game/Monster/SentinelOwnership.cs
+index 66acaa0..644fa55 100644
+--- a/Modules/Core/Game/Monster/SentinelOwnership.cs
++++ b/Modules/Core/Game/Monster/SentinelOwnership.cs
+@@ -51,6 +51,7 @@ public static partial class Game
+     static IEnumerable<GrantedSkill> SentinelSourceSkills(Player player, IReadOnlyList<GrantedSkill> skills)
+     {
+         var gems = GemSkillEffects(player).ToArray();
++        var added = new HashSet<ushort>();
+         foreach (var vaal in gems.Where(g => SkillsFor(player).EffectId(g.Effect) is "VaalAbsolution" or "VaalDomination"))
+         {
+             var parent = SupportedSkill(player, vaal.Id);
+@@ -60,11 +61,24 @@ public static partial class Game
+                 var source = SupportedSkill(player, regular.Id);
+                 if (parent.SourceGem is null || source.SourceGem is null || parent.Host != source.Host
+                     || !ReferenceEquals(PlayerInventories.GemIdentity(parent.SourceGem), PlayerInventories.GemIdentity(source.SourceGem))) continue;
+-                if (skills.FirstOrDefault(s => s.Id == regular.Id) is { } skill)
++                if (skills.FirstOrDefault(s => s.Id == regular.Id) is { } skill && added.Add(SentinelSourceGroup(vaal.Id)))
+                     yield return skill with { Id = SentinelSourceGroup(vaal.Id), Parent = (player.Id, regular.Id) };
+                 break;
+             }
+         }
++        // A plain Absolution or Dominating Blow gem (no Vaal companion) raises sentinels whose roster source is the
++        // 0xc000-tagged group id (SentinelOwnershipPresentation); the client resolves that entry against the skill list
++        // for the top-left HUD icon and the limit/count stats. Publish the paired proxy for it as well.
++        foreach (var regular in gems)
++        {
++            if (SkillsFor(player).EffectId(regular.Effect) is not ("Absolution" or "AbsolutionAltX"
++                or "DominatingBlow" or "DominatingBlowAltX")) continue;
++            ushort group = SentinelSourceGroup(regular.Id);
++            if (added.Contains(group) || skills.Any(s => s.Id == group)) continue;
++            if (skills.FirstOrDefault(s => s.Id == regular.Id) is not { } skill) continue;
++            added.Add(group);
++            yield return skill with { Id = group, Parent = (player.Id, regular.Id) };
++        }
+     }
+ 
+     internal static byte[]? SentinelOwnershipPresentation(Player player)
+diff --git a/Modules/Core/Game/Monster/Summons.cs b/Modules/Core/Game/Monster/Summons.cs
+index 9262393..a924e33 100644
+--- a/Modules/Core/Game/Monster/Summons.cs
++++ b/Modules/Core/Game/Monster/Summons.cs
+@@ -12,6 +12,8 @@ public static partial class Game
+     const string SummonSaveKey = "Game.SummonedMinions";
+     const string GuardianSaveKey = "Game.AnimatedGuardianEquipment";
+     const double SpectreRecoveryOnAreaChange = double.MaxValue;
++    /// <summary>Seconds a same-species raised champion waits before it reforms after being killed.</summary>
++    const double RaisedChampionReviveSeconds = 15;
+     static Dictionary<int, int> SpectreOverrides = [];
+ 
+     internal static void LoadOwnedSummonsData()
+@@ -435,7 +437,8 @@ public static partial class Game
+             if (!player.Summons.Restored || player.Summons.LostPersistentOnDeath || InTown(player)) return;
+             double now = AreaTime(player);
+             text = JsonSerializer.Serialize(player.Summons.Fighters.Values.Where(g =>
+-                    (!g.Monster.Dead && g.Monster.Life > 0 || PendingSpectreRecovery(g)) && !MinionHeld(player, g)
++                    (!g.Monster.Dead && g.Monster.Life > 0 || PendingSpectreRecovery(g) || PendingChampionRecovery(player, g))
++                    && !MinionHeld(player, g)
+                     && player.Summons.Definitions.GetValueOrDefault(g.Id)?.Persistent == true
+                     && player.Summons.Until.TryGetValue(g.Id, out double until) && double.IsPositiveInfinity(until))
+                 .Select(g => SavedSummon(player, g, now)).ToArray());
+@@ -455,18 +458,41 @@ public static partial class Game
+         object? sourceId = gem.SourceGem is not null ? PlayerInventories.GemIdentity(gem.SourceGem) : null;
+         var place = sourceId is null ? default : ItemsOf(player).SocketedGemPlaces().FirstOrDefault(p =>
+             ReferenceEquals(PlayerInventories.GemIdentity(p.Gem), sourceId));
+-        bool recover = PendingSpectreRecovery(fighter);
++        bool recover = PendingSpectreRecovery(fighter) || PendingChampionRecovery(player, fighter);
++        var inherited = fighter.InheritedMods;
++        bool keepInherited = inherited.Mods.Count > 0 || inherited.NameWords.Count > 0 || inherited.Effects.Ids.Count > 0;
+         return new(fighter.Definition.Id, fighter.Source, fighter.Monster.Variety!.Id,
+             recover ? 1 : SavedLifeFraction(fighter.Monster),
+             fighter.Equipment.Count > 0 ? fighter.Equipment : null,
+             recover ? null : CaptureResources(fighter, now),
+-            Host: place.ItemId == 0 ? null : place.ItemId, Socket: place.ItemId == 0 ? null : place.Socket)
++            Host: place.ItemId == 0 ? null : place.ItemId, Socket: place.ItemId == 0 ? null : place.Socket,
++            InheritedMods: keepInherited ? inherited : null, Rarity: fighter.Monster.Rarity,
++            Kind: fighter.Definition.Kind,
++            RetainedSkillStats: fighter.RetainedSkillStats.Count > 0 ? new Dictionary<uint, int>(fighter.RetainedSkillStats) : null,
++            Level: player.Summons.Definitions.GetValueOrDefault(fighter.Id)?.KeepsRaisedLevel == true ? fighter.Monster.Level : null)
+         { RecoverOnArrival = recover };
+     }
+ 
+     internal static ushort RestoredSummonSource(Player player, SummonedMinions.Saved saved) =>
+         RestoredMinionSource(player, saved.Effect, saved.Source, saved.Host, saved.Socket);
+ 
++    // Permanent hit-summon minions (Dominating Blow, Absolution and their Vaal ascensions changed by a mod) are not
++    // in SummonData: rebuild their definition from the saved row, asking the same rule that made them persistent.
++    static SummonCatalog.Definition? HitSummonRestoreDefinition(Player player, SummonedMinions.Saved old)
++    {
++        if (old.Kind is "VaalDomination" or "VaalAbsolution")
++        {
++            if (GameEvents.ResolveHitSummonRule(player, old.Kind) is not { Permanent: true } vaalRule) return null;
++            uint limit = old.Kind == "VaalAbsolution"
++                ? Stat.BaseMaxNumberOfVaalAbsolutionSentinels : Stat.BaseMaxNumberOfVaalDominatedMonsters;
++            return new SummonCatalog.Definition(old.Effect, old.Kind, old.Variety, limit, 0, Persistent: true)
++            { KeepsRaisedLevel = vaalRule.SameSpecies };
++        }
++        if (HitSummonDefinition(old.Effect, old.Rarity) is not { } definition) return null;
++        return GameEvents.ResolveHitSummonRule(player, old.Effect) is { Permanent: true } rule
++            ? definition with { Persistent = true, KeepsRaisedLevel = rule.SameSpecies } : definition;
++    }
++
+     static ushort RestoredMinionSource(Player player, string effect, ushort source, uint? host, int? socket)
+     {
+         var candidates = GemSkillEffects(player).Where(g => SkillsFor(player).EffectId(g.Effect) == effect).ToArray();
+@@ -571,6 +597,8 @@ public static partial class Game
+         IReadOnlyDictionary<uint, int> playerStats)
+     {
+         if (!MinionFamilyAllowed(key => GolemStat(playerStats, key), definition.Family)) return 0;
++        // A same-species hit summon (a mod's KeepsRaisedLevel raise) is the player's single captured champion: one at a time.
++        if (definition.KeepsRaisedLevel) return 1;
+         if (definition.LimitStat == 0) return definition.LimitWithoutStat;
+         if (definition.Family == "Phantasm" && GolemStat(playerStats, Stat.NumberOfSupportGhostsIsLimitedTo3) != 0)
+             return 3;
+@@ -897,9 +925,10 @@ public static partial class Game
+         Dictionary<byte, Item>? restoredEquipment = null, double? remaining = null,
+         GolemState.MinionResourceSnapshot? resources = null, bool legacyArrival = false,
+         GolemState.Golem? replacingOld = null, bool triggered = false, MonsterModSet? inheritedMods = null,
+-        MonsterRarity rarity = MonsterRarity.Normal, bool arrival = false) =>
++        MonsterRarity rarity = MonsterRarity.Normal, bool arrival = false,
++        IReadOnlyDictionary<uint, int>? retainedStats = null, int? forcedActorLevel = null) =>
+         SummonFighterCore(player, source, definition, aim, target, restoredVariety, life,
+-            current, restoredEquipment, remaining, resources, legacyArrival, replacingOld, triggered, inheritedMods: inheritedMods, rarity: rarity, arrival: arrival);
++            current, restoredEquipment, remaining, resources, legacyArrival, replacingOld, triggered, inheritedMods: inheritedMods, rarity: rarity, arrival: arrival, retainedStats: retainedStats, forcedActorLevel: forcedActorLevel);
+ 
+     static async Task<uint> SummonFighterCore(Player player,
+         ushort source, SummonCatalog.Definition definition, (int X, int Y) aim, uint target = 0,
+@@ -910,7 +939,7 @@ public static partial class Game
+         MonsterRarity rarity = MonsterRarity.Normal, IReadOnlyDictionary<uint, int>? retainedStats = null,
+         AnimatedSource? preparedEquipment = null, GolemState.Golem? reformingSpectre = null,
+         SpectreChildSummon? spectreChild = null, bool arrival = false, SpawnedMonster? plannedCorpse = null,
+-        Func<bool>? payForAnimatedSource = null)
++        Func<bool>? payForAnimatedSource = null, MonsterCatalog.Variety? forcedVariety = null, int? forcedActorLevel = null)
+     {
+         // Legacy Dead Reckoning changes the variety, keeping the warrior gem's source, duration and shared limit.
+         bool mage = definition.Family == "Skeleton" && (definition.Id == "SummonSkeletonsAltY"
+@@ -941,7 +970,8 @@ public static partial class Game
+                     int preActorLevel = GolemStat(preGem.Stats, definition.Family == "Spectre" ? Stat.RaisedSpectreLevel : Stat.BaseDisplayMinionActorLevel);
+                     if (preActorLevel <= 0 && (definition.Family.StartsWith("Dominating", StringComparison.Ordinal) || definition.Family == "VaalDomination"))
+                         preActorLevel = SkillsFor(player).PlayerLevelReq(preGem.Effect, preGem.Level);
+-                    byte preLevel = spectreChild?.Parent.Monster.Level ?? (byte)Math.Clamp(preActorLevel, 1, 100);
++                    byte preLevel = spectreChild?.Parent.Monster.Level
++                        ?? (byte)Math.Clamp(forcedActorLevel ?? preActorLevel, 1, 100);
+                     await EnsureMonsterTypeSent(player, preVariety, preLevel);
+                     if (!CurrentGameWork || player.Closed || player.LeavingArea) return 0;
+                 }
+@@ -1018,14 +1048,20 @@ public static partial class Game
+             path = "Metadata/Monsters/Clone/" + (player.Character.ClassRow switch { 0 => "Marauder", 1 => "Witch", 2 => "Scion", 3 => "Ranger", 4 => "Duelist", 5 => "Shadow", _ => "Templar" })
+                 + "CloneImmobile" + variant + (player.Character.ClassRow switch { 2 when variant.Length > 0 => "__", 4 when variant.Length == 0 => "_", _ => "" });
+         }
++        // A hit-summon rule that keeps the defeated enemy's body raises that species instead of the skill's sentinel;
++        // an unsupported body falls back to the sentinel.
++        if (restoredVariety is null && corpseVariety is null && forcedVariety is { Supported: true })
++            corpseVariety = forcedVariety;
+         var variety = corpseVariety ?? Monsters.Find(path);
+         if (definition.Family == "Spectre" && variety is not null)
+         {
+             variety = RaisedSpectreVariety(variety);
+             path = variety.Id;
+         }
++        else if (corpseVariety is not null && variety is not null)
++            path = variety.Id;
+         if (variety is not { Supported: true }) return 0;
+-        int actorLevel = GolemStat(gem.Stats, definition.Family == "Spectre" ? Stat.RaisedSpectreLevel : Stat.BaseDisplayMinionActorLevel);
++        int actorLevel = forcedActorLevel ?? GolemStat(gem.Stats, definition.Family == "Spectre" ? Stat.RaisedSpectreLevel : Stat.BaseDisplayMinionActorLevel);
+         if (actorLevel <= 0 && (definition.Family.StartsWith("Dominating", StringComparison.Ordinal)
+             || definition.Family is "VaalDomination" or "HolyArmament" or "Spider" or SpectralSpiritFamily || definition.Id == GuardianWeaponEffect))
+             actorLevel = SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level);
+@@ -1043,7 +1079,7 @@ public static partial class Game
+             && GolemStat(gem.Stats, FreshMeatDurationPercent) > 0
+             ? FreshMeatSeconds(gem.Stats, SummonDuration(player, definition, gem)) : 0;
+         var fighter = new GolemState.Golem(0, null!, native, source,
+-            definition.Family == "Spectre" ? gemSource : null)
++            definition.Family == "Spectre" || definition.KeepsRaisedLevel ? gemSource : null)
+         { GemLevel = gem.Level, Quality = gem.Quality, Own = SummonOwnStats(player, definition.Family, gem), Player = new(playerStats), Limit = limit,
+             SummonedAt = replacement?.SummonedAt ?? reformingSpectre?.SummonedAt ?? AreaTime(player),
+             RestoredInArea = replacement?.Old.RestoredInArea ?? reformingSpectre?.RestoredInArea ?? arrival,
+@@ -1135,6 +1171,12 @@ public static partial class Game
+             ownedInitialDeath: pools.Fatal,
+             ownedLooks: reflection ? Looks(player, ItemsOf(player)) : SummonLooks(player, visibleGear),
+             ownedBaseData: baseData,
++            // A same-species raised champion keeps its enemy body, name and modifiers so the player can inspect it.
++            // The client's cursor picker (0x140166320) refuses a same-team monster whose Positioned team carries the
++            // IsMinion bit (0x8000): that branch only lets the cursor pick a usable corpse, so a minion carrying it
++            // never becomes the hovered target and shows no name, bar or mod lines. The server keeps the ordinary
++            // minion (AlliedMinion, OwnerId, is_player_minion); only the create's Positioned team goes out as team 0.
++            shape: definition.KeepsRaisedLevel ? m => m with { IsMinion = false } : null,
+             ownedAdmission: () => (replacement is null || SummonReplacementCurrentLocked(player, replacement))
+                 && (animated?.GuardianGear is not { } guardian || AnimatedGuardianGearCurrentLocked(player, guardian))
+                 && AdmitAnimatedSource(),
+@@ -1339,10 +1381,17 @@ public static partial class Game
+ 
+     static bool CanReformSpectreLocked(Player player, GolemState.Golem spectre, double now)
+     {
+-        if (!GolemCurrent(player, spectre) || !spectre.Monster.Dead || now < spectre.ReviveAt
+-            || now >= player.Summons.Until[spectre.Id]
++        var definition = player.Summons.Definitions.GetValueOrDefault(spectre.Id);
++        bool raised = definition is { KeepsRaisedLevel: true };
++        // A raised champion reforms from its captured soul even if its body was shattered or left the area.
++        bool present = raised
++            ? CurrentGameWork && !player.Closed && !player.LeavingArea
++                && player.Summons.Fighters.GetValueOrDefault(spectre.Id) == spectre
++            : GolemCurrent(player, spectre);
++        if (definition is null || !present || !spectre.Monster.Dead || now < spectre.ReviveAt
++            || !raised && now >= player.Summons.Until[spectre.Id]
+             || SpectreRecoverySourceLocked(player, spectre) is not { } gem) return false;
+-        return SummonLimit(player, player.Summons.Definitions[spectre.Id], gem) > 0;
++        return SummonLimit(player, definition, gem) > 0;
+     }
+ 
+     static bool RefreshSpectreLimitLocked(Player player, IReadOnlyDictionary<uint, int> playerStats, double now)
+@@ -1547,7 +1596,7 @@ public static partial class Game
+                 if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
+                 { transientAbort = true; break; }
+                 var old = restore[i];
+-                if (SummonData.Find(old.Effect) is not { } definition || !definition.Persistent
++                if ((SummonData.Find(old.Effect) ?? HitSummonRestoreDefinition(player, old)) is not { } definition || !definition.Persistent
+                     && (definition.Id != "SummonSkeletons" || !PermanentSkeletonWarriors(definition, CharacterPlayerStats(player))))
+                 {
+                     guard.NextIndex = i + 1;
+@@ -1561,7 +1610,9 @@ public static partial class Game
+                 int bodySize = Monsters.Find(restoredVariety) is { } v ? Math.Clamp(v.ObjectSize - 1, 0, 127) : 1;
+                 uint restoredId = await SummonFighter(player, source, definition,
+                     NextToPlayer(player, bodySize), restoredVariety: restoredVariety, life: old.Life, restoredEquipment: old.Equipment,
+-                    resources: old.Resources, legacyArrival: old.Resources is null && !old.RecoverOnArrival, arrival: true);
++                    resources: old.Resources, legacyArrival: old.Resources is null && !old.RecoverOnArrival, arrival: true,
++                    inheritedMods: old.InheritedMods, rarity: old.Rarity, retainedStats: old.RetainedSkillStats,
++                    forcedActorLevel: old.Level);
+                 if (restoredId == 0)
+                 {
+                     if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
+@@ -1601,6 +1652,12 @@ public static partial class Game
+     static bool PendingSpectreRecovery(GolemState.Golem fighter) =>
+         fighter.Definition.Kind == "Spectre" && fighter.Monster.Dead && double.IsFinite(fighter.ReviveAt);
+ 
++    /// <summary>A same-species raised champion (a mod's KeepsRaisedLevel raise) killed and waiting to reform: its soul stays
++    /// in the save, so an area change or relog brings it back at full life instead of losing it.</summary>
++    static bool PendingChampionRecovery(Player player, GolemState.Golem fighter) =>
++        fighter.Monster.Dead && double.IsFinite(fighter.ReviveAt)
++        && player.Summons.Definitions.GetValueOrDefault(fighter.Id) is { KeepsRaisedLevel: true, Persistent: true };
++
+     public static async Task SummonsTick(Player player, double now)
+     {
+         if (!player.Connection.PlayerSent || !CurrentGameWork || player.Closed || player.LeavingArea
+@@ -1741,14 +1798,23 @@ public static partial class Game
+                 var summon = state.Definitions[fighter.Id];
+                 var limitPool = SummonLimitPool(summon);
+                 int liveLimit = spiritGuards ? RangedAnimatedWeaponLimit(playerStats) : SummonLimit(player, summon, gem);
+-                if (liveLimit <= 0 || state.Fighters.Values.Count(g => g.Definition.Kind == fighter.Definition.Kind && !g.Monster.Dead
+-                    && SpiritGuardsAnimatedWeapon(g) == spiritGuards
+-                    && SummonLimitPool(state.Definitions[g.Id]) == limitPool) > liveLimit)
+-                { RetireSummonWithDeathEffectsLocked(player, fighter, now); changed = true; continue; }
++                // A captured champion shares one slot across the sentinel and domination families.
++                int liveCount = summon.KeepsRaisedLevel
++                    ? state.Fighters.Values.Count(g => !g.Monster.Dead
++                        && state.Definitions.GetValueOrDefault(g.Id)?.KeepsRaisedLevel == true)
++                    : state.Fighters.Values.Count(g => g.Definition.Kind == fighter.Definition.Kind && !g.Monster.Dead
++                        && SpiritGuardsAnimatedWeapon(g) == spiritGuards
++                        && SummonLimitPool(state.Definitions[g.Id]) == limitPool);
++                if (liveLimit <= 0 || liveCount > liveLimit)
++                {
++                    if (summon.KeepsRaisedLevel) RemoveSummonLocked(player, fighter, now, dies: false);
++                    else RetireSummonWithDeathEffectsLocked(player, fighter, now);
++                    changed = true; continue;
++                }
+                 int actorLevel = GolemStat(gem.Stats, fighter.Definition.Kind == "Spectre" ? Stat.RaisedSpectreLevel : Stat.BaseDisplayMinionActorLevel);
+                 if (actorLevel <= 0 && (fighter.Definition.Kind.StartsWith("Dominating", StringComparison.Ordinal) || fighter.Definition.Kind == "VaalDomination"))
+                     actorLevel = SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level);
+-                if (actorLevel > 0 && actorLevel != fighter.Monster.Level)
++                if (!summon.KeepsRaisedLevel && actorLevel > 0 && actorLevel != fighter.Monster.Level)
+                 {
+                     rescaled.Add((fighter, state.Definitions[fighter.Id],
+                         fighter.Equipment.Count > 0 ? fighter.Equipment : null, fighter.Monster.Variety!.Id,
+@@ -1764,9 +1830,19 @@ public static partial class Game
+             }
+         }
+         foreach (var (old, definition) in reforming)
+-            if (await SummonFighterCore(player, old.Source, definition, old.Monster.Walk.Position(now),
+-                restoredVariety: old.Monster.Variety!.Id, inheritedMods: old.InheritedMods, reformingSpectre: old) != 0)
++        {
++            // A raised champion reforms beside its owner with its captured body, rarity and level (a Spectre keeps the
++            // skill's level and re-forms where its body fell).
++            bool raised = definition.KeepsRaisedLevel;
++            int bodySize = raised && Monsters.Find(old.Monster.Variety!.Id) is { } raisedBody
++                ? Math.Clamp(raisedBody.ObjectSize - 1, 0, 127) : 1;
++            var aim = raised ? NextToPlayer(player, bodySize) : old.Monster.Walk.Position(now);
++            if (await SummonFighterCore(player, old.Source, definition, aim,
++                restoredVariety: old.Monster.Variety!.Id, inheritedMods: old.InheritedMods, reformingSpectre: old,
++                rarity: raised ? old.Monster.Rarity : MonsterRarity.Normal,
++                forcedActorLevel: raised ? old.Monster.Level : null) != 0)
+                 changed = true;
++        }
+         foreach (var (old, definition, equipment, variety, aim) in rescaled)
+             if (await SummonFighter(player, old.Source, definition, aim,
+                 restoredVariety: variety, restoredEquipment: equipment, replacingOld: old) != 0)
+diff --git a/Modules/Core/Game/Monster/VaalMinions.cs b/Modules/Core/Game/Monster/VaalMinions.cs
+index 752bf51..a42d053 100644
+--- a/Modules/Core/Game/Monster/VaalMinions.cs
++++ b/Modules/Core/Game/Monster/VaalMinions.cs
+@@ -84,6 +84,7 @@ public static partial class Game
+         var gem = SupportedSkill(player, source);
+         string? effect = SkillsFor(player).EffectId(gem.Effect);
+         if (effect is not ("VaalAbsolution" or "VaalDomination")) return true;
++        if (GameEvents.ResolveHitSummonRule(player, effect)?.SuppressCapture == true) return false;
+         if (!VaalMinionTargetMatches(player, gem, effect == "VaalAbsolution", target)) return false;
+         var plan = VaalAscension(player, gem, target);
+         return plan.Limit > 0 && (plan.Body is not null || plan.Refresh is not null);
+@@ -125,31 +126,45 @@ public static partial class Game
+                 }
+             return true;
+         }
++        if (GameEvents.ResolveHitSummonRule(player, effect)?.SuppressCapture == true) return false;
+         if (!VaalMinionTargetMatches(player, gem, effect == "VaalAbsolution", target)) return false;
+         var plan = VaalAscension(player, gem, target);
+         if (plan.Limit<=0) return false;
++        var rule = GameEvents.ResolveHitSummonRule(player, effect);
++        bool permanent = rule?.Permanent == true;
+         if (plan.Refresh is { } refreshed)
+         {
+             if (!Live() || !GolemCurrent(player, refreshed) || !LivingSummonAt(player, refreshed, now)) return false;
+-            player.Summons.Until[refreshed.Id]=now+duration;
+-            foreach(var m in player.Minions.All.Where(m=>m.Id==refreshed.Id)) m.Until=now+duration;
++            double refreshedUntil = permanent ? double.PositiveInfinity : now + duration;
++            player.Summons.Until[refreshed.Id]=refreshedUntil;
++            foreach(var m in player.Minions.All.Where(m=>m.Id==refreshed.Id)) m.Until=refreshedUntil;
++            if (permanent) SaveSummons(player);
+             return true;
+         }
+         if (plan.Body is not { } old) return false;
+         var regular=SupportedSkill(player,old.Source);
+-        string vaalVariety = plan.Family == "VaalAbsolution"
+-            ? Art.MonsterVariety("vaal_absolution_blast", SkillArtVariation(player, GemSkillEffects(player).FirstOrDefault(g => g.Id == source).Gem)) is { } vaalMtx && Monsters.Find(vaalMtx) is { Supported: true }
+-                ? vaalMtx : "Metadata/Monsters/TemplarJudge/AbsolutionTemplarJudgeVaal"
+-            : "Metadata/Monsters/Axis/AxisEliteSoldierDominatingBlowVaal";
++        string vaalVariety;
++        if (rule?.SameSpecies == true)
++            vaalVariety = old.Monster.Variety!.Id;
++        else
++            vaalVariety = plan.Family == "VaalAbsolution"
++                ? Art.MonsterVariety("vaal_absolution_blast", SkillArtVariation(player, GemSkillEffects(player).FirstOrDefault(g => g.Id == source).Gem)) is { } vaalMtx && Monsters.Find(vaalMtx) is { Supported: true }
++                    ? vaalMtx : "Metadata/Monsters/TemplarJudge/AbsolutionTemplarJudgeVaal"
++                : "Metadata/Monsters/Axis/AxisEliteSoldierDominatingBlowVaal";
+         var definitionVaal=new SummonCatalog.Definition(SkillsFor(player).EffectId(regular.Effect)!,plan.Family,
+             vaalVariety,
+-            plan.Family=="VaalAbsolution" ? Stat.BaseMaxNumberOfVaalAbsolutionSentinels : Stat.BaseMaxNumberOfVaalDominatedMonsters, 0);
++            plan.Family=="VaalAbsolution" ? Stat.BaseMaxNumberOfVaalAbsolutionSentinels : Stat.BaseMaxNumberOfVaalDominatedMonsters, 0,
++            Persistent: permanent)
++        { KeepsRaisedLevel = rule?.SameSpecies == true };
+         var upgrade=new Dictionary<uint,int>();
+         foreach(uint name in new[]{Stat.VaalUpgradeMinionDamagePlusPctFinal,Stat.VaalUpgradeMinionDamageTakenPlusPctFinal})
+             upgrade[name]=GolemStat(gem.Stats,name);
+-        return await SummonFighterCore(player,old.Source,definitionVaal,old.Monster.Walk.Position(now),
++        uint upgraded = await SummonFighterCore(player,old.Source,definitionVaal,old.Monster.Walk.Position(now),
+             current:()=>current()&&GolemCurrent(player,old)&&!old.Monster.Dead&&SameTriggerSource(gem,SupportedSkill(player,source)),
+-            remaining:duration,replacingOld:old,triggered:true,
+-            inheritedMods:old.InheritedMods,rarity:old.Monster.Rarity,retainedStats:upgrade)!=0;
++            remaining:permanent ? null : duration,replacingOld:old,triggered:true,
++            inheritedMods:old.InheritedMods,rarity:old.Monster.Rarity,retainedStats:upgrade,
++            forcedActorLevel: rule?.SameSpecies == true ? old.Monster.Level : null);
++        if (upgraded != 0 && permanent) SaveSummons(player);
++        return upgraded != 0;
+     }
+ }
+diff --git a/src/GameServer.Gateway/Modding/GameEvents.cs b/src/GameServer.Gateway/Modding/GameEvents.cs
+index f0c89c1..6f63436 100644
+--- a/src/GameServer.Gateway/Modding/GameEvents.cs
++++ b/src/GameServer.Gateway/Modding/GameEvents.cs
+@@ -298,6 +298,22 @@ public static class CombatActors
+ /// <summary>A player's current chat availability (away / do-not-disturb flags and autoreply messages).</summary>
+ public readonly record struct ChatAvailability(bool Afk, string AfkMessage, bool Dnd, string DndMessage);
+ 
++/// <summary>How a mod changes an enemy raised by a hit-summon skill (Dominating Blow, Absolution and their variants).
++/// Null keeps the game's rule. SameSpecies raises the defeated enemy's own monster type instead of the skill's
++/// sentinel as the player's single captured champion (a new raise replaces the old one, the cap is 1, and a champion
++/// killed in combat reforms at its owner's side after a short delay instead of being lost); InheritMods and
++/// InheritRarity give it the enemy's modifiers and rarity; AllowUnique lets a Unique enemy be marked and raised;
++/// Permanent gives the minion no duration.</summary>
++public sealed record HitSummonRule(bool SameSpecies = false, bool Permanent = false, bool InheritMods = false,
++    bool InheritRarity = false, bool AllowUnique = false)
++{
++    public bool SuppressCapture { get; init; }
++    public int HealChampionOnKillPct { get; init; }
++    /// <summary>Drops enemy-only reward stats (item drops, experience, flask charges, loot modifiers) from the
++    /// inherited mods, so a raised champion keeps only stats that matter in combat.</summary>
++    public bool FilterEnemyOnlyMods { get; init; }
++}
++
+ /// <summary>Where the framework hands over to the league's code, the modules and the mods.</summary>
+ public static class GameEvents
+ {
+@@ -813,6 +829,25 @@ public static class GameEvents
+         return said;
+     }
+ 
++    /// <summary>Customizes an enemy raised by a hit-summon skill, named by its GrantedEffects id ("DominatingBlow",
++    /// "Absolution", "VaalDomination", ...): null keeps the game's rule.</summary>
++    public static readonly GameEvent<Func<Player, string?, HitSummonRule?>> HitSummonRules = new();
++
++    public static HitSummonRule? ResolveHitSummonRule(Player player, string? effect)
++    {
++        var subscribers = HitSummonRules.Snapshot;
++        if (subscribers.IsEmpty) return null;
++        var league = Program.LeagueFor(player);
++        for (int i = 0; i < subscribers.Length; i++)
++        {
++            var subscriber = subscribers[i];
++            if (!subscriber.AppliesTo(league, player)) continue;
++            try { if (subscriber.Run(player, effect) is { } rule) return rule; }
++            catch (Exception ex) { GameEventOwners.Failed(subscriber.Owner, nameof(HitSummonRules), ex); }
++        }
++        return null;
++    }
++
+     /// <summary>Overrides the attribute value checked against gem attribute requirements (<see cref="Stat.Strength"/>,
+     /// <see cref="Stat.Dexterity"/>, <see cref="Stat.Intelligence"/>): return a replacement value or null to keep the
+     /// character's attribute, so mods using <c>virtual_*_for_requirements</c> keep server gem checks in step.</summary>
+diff --git a/src/GameServer.Gateway/Monster/MonsterMods.cs b/src/GameServer.Gateway/Monster/MonsterMods.cs
+index 38d8080..f447d4e 100644
+--- a/src/GameServer.Gateway/Monster/MonsterMods.cs
++++ b/src/GameServer.Gateway/Monster/MonsterMods.cs
+@@ -20,6 +20,9 @@ public sealed record MonsterModSet(IReadOnlyList<ItemMod> Mods, IReadOnlyList<ui
+     /// so restoring a <see cref="SavedMonster"/> on area re-entry never stacks them a second time.</summary>
+     public bool SpeciesApplied { get; init; }
+ 
++    /// <summary>Rolled passive species mods, retained separately from map and encounter effects.</summary>
++    public IReadOnlyList<ItemMod> SpeciesFixedMods { get; init; } = [];
++
+     /// <summary>Rule sources already evaluated for this retained roll, including evaluations that added no modifiers.</summary>
+     public IReadOnlyList<string> AppliedSources { get; init; } = [];
+ 
+@@ -1061,8 +1064,13 @@ public sealed class MonsterModCatalog
+ 
+     /// <summary>Sums the stat effects of a monster's passive species Mods.dat rows (excluding stance-only mods whose
+     /// effects apply only while in a specific animation stance), rolled with <paramref name="rng"/>.</summary>
+-    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng)
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng) =>
++        SpeciesEffects(rows, rng, out _);
++
++    public MonsterModEffects SpeciesEffects(IReadOnlyList<int> rows, Random rng, out IReadOnlyList<ItemMod> fixedMods)
+     {
++        var retained = new List<ItemMod>();
++        fixedMods = retained;
+         if (rows.Count == 0) return MonsterModEffects.None;
+         Dictionary<uint, int>? stats = null;
+         for (int r = 0; r < rows.Count; r++)
+@@ -1070,6 +1078,7 @@ public sealed class MonsterModCatalog
+             if (mods.Row(rows[r]) is not { } mod) continue;
+             if (mod.Stats.Count == 0 || mod.Id == "Nothing" || mod.Id.StartsWith("Stance", StringComparison.Ordinal)) continue;
+             var rolled = mod.Roll(ModSection.Hidden, rng);
++            retained.Add(rolled);
+             stats ??= [];
+             for (int i = 0; i < mod.Stats.Count && i < rolled.Values.Count; i++)
+             {
+diff --git a/src/GameServer.Gateway/Monster/SummonCatalog.cs b/src/GameServer.Gateway/Monster/SummonCatalog.cs
+index 7f176fd..90cbab6 100644
+--- a/src/GameServer.Gateway/Monster/SummonCatalog.cs
++++ b/src/GameServer.Gateway/Monster/SummonCatalog.cs
+@@ -1,5 +1,6 @@
+ using System.Text.Json;
+ using GameServer.Core;
++using GameServer.Core.Protocol.Instance;
+ 
+ /// <summary>Player summon identities, independent of the golem limit and golem revival policy.</summary>
+ public sealed class SummonCatalog
+@@ -17,6 +18,9 @@ public sealed class SummonCatalog
+         uint CountStat, bool Persistent = false, bool Corpse = false, bool Follows = true, bool Targetable = true)
+     {
+         public int LimitWithoutStat { get; init; } = 1;
++        /// <summary>A hit-summon rule that raises the defeated enemy's own species keeps the enemy's level (the level of
++        /// the monster it was raised from) instead of the skill's actor level, and is not rescaled by the skill.</summary>
++        public bool KeepsRaisedLevel { get; init; }
+         /// <summary>The limit without its base_ prefix (the final stat the panel shows), 0 when none.</summary>
+         public uint FinalLimitStat => LimitStat == 0 ? 0 : Stat.Of(Program.Stats.Name(LimitStat).Replace("base_", "", StringComparison.Ordinal));
+     }
+@@ -141,6 +145,7 @@ public sealed class SummonedMinions
+         GameServer.Core.Protocol.Instance.Item? Gem, double Until)
+     {
+         public bool PlayerConsumesCorpse { get; init; } = true;
++        public bool HealOnly { get; init; }
+     }
+     public readonly Dictionary<(uint Id, ushort Source), HitMark> HitMarks = [];
+     public sealed record HitSummon(uint Target, SpawnedMonster Monster, ushort Source, int Effect,
+@@ -156,7 +161,9 @@ public sealed class SummonedMinions
+     public (Dictionary<byte, GameServer.Core.Protocol.Instance.Item>? Equipment, uint[]? ItemIds) PresentedGuardianEquipment;
+     public sealed record Saved(string Effect, ushort Source, string Variety, double Life,
+         Dictionary<byte, GameServer.Core.Protocol.Instance.Item>? Equipment = null,
+-        GolemState.MinionResourceSnapshot? Resources = null, uint? Host = null, int? Socket = null)
++        GolemState.MinionResourceSnapshot? Resources = null, uint? Host = null, int? Socket = null,
++        MonsterModSet? InheritedMods = null, MonsterRarity Rarity = MonsterRarity.Normal,
++        string? Kind = null, Dictionary<uint, int>? RetainedSkillStats = null, int? Level = null)
+     {
+         public bool RecoverOnArrival { get; init; }
+     }
