@@ -41,7 +41,7 @@
       "name": "支配 (Domination)",
       "author": "LocalExile",
       "description": "Scions can raise marked enemies with Dominating Blow or Absolution as a permanent champion of the same monster type. Toggle capture off to heal the current champion when marked enemies die.",
-      "version": "2.1.0",
+      "version": "2.3.0",
       "kind": "script",
       "depends": [
         "Game"

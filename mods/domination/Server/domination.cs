@@ -15,7 +15,14 @@ public sealed class DominationMod : IMod
         // Enemy-only reward modifiers (drops, experience, flask charges) are stripped from the raised champion.
         FilterEnemyOnlyMods = true
     };
-    static readonly HitSummonRule PausedRule = new(AllowUnique: true) { SuppressCapture = true, HealChampionOnKillPct = 10 };
+    // Capture off keeps the same-species/permanent identity so an existing champion still survives a save/load
+    // (the core re-asks this rule for Permanent during HitSummonRestoreDefinition), but stops capturing new monsters.
+    static readonly HitSummonRule PausedRule = new(SameSpecies: true, Permanent: true, InheritMods: true, InheritRarity: true, AllowUnique: true)
+    {
+        SuppressCapture = true,
+        HealChampionOnKillPct = 10,
+        FilterEnemyOnlyMods = true
+    };
     sealed class CaptureState(bool enabled)
     {
         public volatile bool Enabled = enabled;

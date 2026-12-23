@@ -61,7 +61,7 @@ in [`core-hooks.patch`](core-hooks.patch).
 
 ## Files
 
-- `mod.json` — mod manifest (id `domination`, version 2.2.7, `kind: script`, depends `Game`,
+- `mod.json` — mod manifest (id `domination`, version 2.3.0, `kind: script`, depends `Game`,
   optional `nativeClient` describing the LECE plugin).
 - `DominationContract.cs` — shared wire records (`ChampionRequest`, `ChampionReport`) compiled
   into both the server scripts and `domination.Client.dll`.

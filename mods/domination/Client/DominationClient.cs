@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Engine;
@@ -27,11 +28,19 @@ public sealed class DominationClient : IClientMod
     const uint RareRarity = 0xFFD857FF;
     const uint UniqueRarity = 0xAF60FFFF;
 
+    /// <summary>PoE 支持的非英文语言目录名；英文表即回退名，无需查表。</summary>
+    static readonly string[] LocalizedLanguages =
+    {
+        "French", "German", "Spanish", "Portuguese",
+        "Russian", "Thai", "Korean", "Traditional Chinese", "Japanese",
+    };
+
     enum RowKind { Normal, InheritedStat }
 
     readonly record struct DisplayRow(string Text, RowKind Kind, int NameChars);
 
     IClientContext? context;
+    string? activeLanguage; // null = 英文（直接用服务端下发的英文名，不查表）
     IUiWindow? window;
     ILabel? title, subtitle, pageLabel;
     IButton? toggleButton;
@@ -47,6 +56,7 @@ public sealed class DominationClient : IClientMod
     {
         context = ctx;
         unloading = false;
+        activeLanguage = DetectLanguage();
         ctx.TrackDisposable(ctx.Game.Files.RegisterVirtualTextFile(Path, Markup(), priority: 60));
         ctx.TrackDisposable(ctx.Game.Input.Keybinds.Register(
             "domination.toggle_panel", "Toggle champion panel", KeyChord.FromKey('J', KeyModifiers.Alt),
@@ -101,6 +111,7 @@ public sealed class DominationClient : IClientMod
     {
         if (context is not { } ctx || !ctx.Game.Screens.IsInGame
             || ctx.Game.Screens.IsPanelOpen(GamePanel.EscapeMenu)) return;
+        activeLanguage = DetectLanguage(); // 打开面板时重读一次，覆盖运行中改 ini 的情况
         var hud = ctx.Game.Screens.GetPanelControl(GamePanel.Hud);
         IUiWindow w;
         try
@@ -162,8 +173,9 @@ public sealed class DominationClient : IClientMod
     int PageCount => Math.Max(1, pageStarts.Count);
 
     /// <summary>
-    /// Split report lines into compact rows or two-line inherited-stat rows, wrap them with a conservative
-    /// per-glyph pixel estimate, and paginate by the real row heights used on screen.
+    /// Build the panel rows: localized affix/skill names (dat-table lookup, no description parsing), then the
+    /// server's tail lines (combat + inherited stats). Long lines are wrapped with a conservative per-glyph
+    /// pixel estimate and paginated by the real row heights used on screen.
     /// </summary>
     void RebuildLines()
     {
@@ -174,22 +186,50 @@ public sealed class DominationClient : IClientMod
             pageStarts.Add(0);
             return;
         }
-        var rows = new List<DisplayRow>(report.Lines.Length);
-        bool inherited = false;
-        foreach (string raw in report.Lines)
-        {
-            bool separator = raw.StartsWith("──", StringComparison.Ordinal);
-            if (separator)
-                inherited = raw.Contains("Inherited stats", StringComparison.Ordinal);
-            bool stat = inherited && !separator;
-            int nameEnd = -1;
-            if (stat)
+
+        // Raw lines carry their row kind and, for affix/inherited-stat rows, the index where the name part ends.
+        var raw = new List<(string Text, RowKind Kind, int NameEnd)>(MaxDisplayRows);
+
+        raw.Add(("── 词缀 · Affixes ──", RowKind.Normal, -1));
+        if (report.Affixes.Length == 0)
+            raw.Add(("（无继承词缀）", RowKind.Normal, -1));
+        else
+            foreach (var affix in report.Affixes)
             {
-                int sep = raw.IndexOf(": ", StringComparison.Ordinal);
-                if (sep >= 0) nameEnd = sep + 2;
+                // Only the localized affix name: the stat detail lives in the Inherited-stats section.
+                raw.Add((LocalizeMod(affix.ModId, affix.EnglishName), RowKind.Normal, -1));
             }
-            foreach (var (start, end) in WrapSpans(raw, stat ? StatBudget : CompactBudget))
-                rows.Add(MakeRow(raw, start, end, stat, nameEnd));
+        raw.Add(("── 技能 · Skills ──", RowKind.Normal, -1));
+        if (report.Skills.Length == 0)
+            raw.Add(("（无可用技能）", RowKind.Normal, -1));
+        else
+            foreach (var skill in report.Skills)
+            {
+                string name = LocalizeSkill(skill.ActiveSkillId, skill.EnglishName);
+                if (skill.CooldownSeconds is { } cd && cd > 0) name += $" (CD {cd:0.#}s)";
+                raw.Add((name, RowKind.Normal, -1));
+            }
+
+        bool inherited = false;
+        foreach (string line in report.TailLines)
+        {
+            bool separator = line.StartsWith("──", StringComparison.Ordinal);
+            if (separator) inherited = line.Contains("Inherited stats", StringComparison.Ordinal);
+            raw.Add((line, separator ? RowKind.Normal : inherited ? RowKind.InheritedStat : RowKind.Normal, -1));
+        }
+
+        var rows = new List<DisplayRow>(MaxDisplayRows);
+        foreach (var (text, kind, _) in raw)
+        {
+            int rawNameEnd = -1;
+            if (kind == RowKind.InheritedStat)
+            {
+                int sep = text.IndexOf(": ", StringComparison.Ordinal);
+                if (sep >= 0) rawNameEnd = sep + 2;
+            }
+            bool compact = kind != RowKind.InheritedStat;
+            foreach (var (start, end) in WrapSpans(text, compact ? CompactBudget : StatBudget))
+                rows.Add(MakeRow(text, start, end, kind, rawNameEnd));
             if (rows.Count >= MaxDisplayRows) break;
         }
         if (rows.Count > MaxDisplayRows) rows.RemoveRange(MaxDisplayRows, rows.Count - MaxDisplayRows);
@@ -198,14 +238,92 @@ public sealed class DominationClient : IClientMod
         context?.Logger.Info($"panel {displayRows.Length} display rows in {PageCount} page(s)");
     }
 
-    static DisplayRow MakeRow(string raw, int start, int end, bool stat, int rawNameEnd)
+    /// <summary>
+    /// 读取游戏自己的 production_Config.ini 的 [LANGUAGE] language=，得到当前客户端语言目录名。
+    /// 有效完整名直接返回；无效值按 Windows 界面语言兜底（中文→繁体中文表，其余→英文/不查表）。
+    /// </summary>
+    static string? DetectLanguage()
+    {
+        try
+        {
+            string ini = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                "My Games", "Path of Exile", "LocalExile", "production_Config.ini");
+            if (!File.Exists(ini)) return FallbackLanguage();
+            foreach (string raw in File.ReadLines(ini))
+            {
+                string line = raw.Trim();
+                if (!line.StartsWith("language=", StringComparison.OrdinalIgnoreCase)) continue;
+                string value = line["language=".Length..].Trim();
+                if (string.IsNullOrWhiteSpace(value)) return FallbackLanguage();
+                if (string.Equals(value, "English", StringComparison.OrdinalIgnoreCase)) return null;
+                foreach (string known in LocalizedLanguages)
+                    if (string.Equals(value, known, StringComparison.OrdinalIgnoreCase))
+                        return known;
+                return FallbackLanguage(); // 非完整语言名（如 fr）：按游戏 fallback 行为处理
+            }
+        }
+        catch (Exception) { }
+        return FallbackLanguage();
+    }
+
+    static string? FallbackLanguage()
+    {
+        try
+        {
+            string ui = CultureInfo.InstalledUICulture.Name; // 如 zh-CN
+            return ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "Traditional Chinese" : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    string LocalizeMonster(string varietyId, string fallback)
+    {
+        if (context is not { } ctx || string.IsNullOrEmpty(varietyId) || activeLanguage is null) return fallback;
+        try
+        {
+            var row = ctx.Game.DatTables.FindRowById("MonsterVarieties", varietyId, activeLanguage);
+            var name = row?.GetString("Name", "");
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        catch (Exception) { }
+        return fallback;
+    }
+
+    string LocalizeMod(string modId, string fallback)
+    {
+        if (context is not { } ctx || string.IsNullOrEmpty(modId) || activeLanguage is null) return fallback;
+        try
+        {
+            var row = ctx.Game.DatTables.FindRowById("Mods", modId, activeLanguage);
+            var name = row?.GetString("Name", "");
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        catch (Exception) { }
+        return fallback;
+    }
+
+    string LocalizeSkill(string activeSkillId, string fallback)
+    {
+        if (context is not { } ctx || string.IsNullOrEmpty(activeSkillId) || activeLanguage is null) return fallback;
+        try
+        {
+            var row = ctx.Game.DatTables.FindRowById("ActiveSkills", activeSkillId, activeLanguage);
+            var name = row?.GetString("DisplayedName", "");
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        catch (Exception) { }
+        return fallback;
+    }
+
+    static DisplayRow MakeRow(string raw, int start, int end, RowKind kind, int rawNameEnd)
     {
         end = Math.Clamp(end, start, raw.Length);
         while (end > start && raw[end - 1] == ' ') end--;
         string text = raw[start..end];
-        if (!stat) return new DisplayRow(text, RowKind.Normal, 0);
+        if (kind == RowKind.Normal) return new DisplayRow(text, RowKind.Normal, 0);
         int nameChars = rawNameEnd < 0 ? text.Length : Math.Clamp(rawNameEnd - start, 0, text.Length);
-        return new DisplayRow(text, RowKind.InheritedStat, nameChars);
+        return new DisplayRow(text, kind, nameChars);
     }
 
     void BuildPages()
@@ -285,8 +403,10 @@ public sealed class DominationClient : IClientMod
         if (title is not null) title.Text = "";
         if (subtitle is not null)
         {
-            subtitle.Text = report is null ? "正在读取冠军属性……"
-                : report.Level == 0 ? "当前没有出战的冠军" : $"{report.Name}  ·  Lv {report.Level}  ·  {report.Rarity}";
+            string title = report is null ? "正在读取冠军属性……"
+                : report.Level == 0 ? "当前没有出战的冠军"
+                : $"{LocalizeMonster(report.VarietyId, report.VarietyName)}  ·  Lv {report.Level}  ·  {report.Rarity}";
+            subtitle.Text = title;
             subtitle.SetForegroundColorRgba(report is null || report.Level == 0 ? Muted : RarityColor(report.Rarity));
         }
         if (toggleButton is not null)
