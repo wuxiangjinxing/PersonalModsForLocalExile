@@ -221,6 +221,7 @@ internal static class ChampionPanel
     // stat_descriptions from client.db (Metadata/StatDescriptions): the same wording the client uses under a
     // monster's health bar and on item tooltips, so affixes can be shown as readable lines instead of stat ids.
     static StatDescriptions? statTextDescriptions;
+    static StatDescriptions? localizedTextDescriptions;
 
     static StatDescriptions TextDescriptions()
     {
@@ -230,6 +231,22 @@ internal static class ChampionPanel
             catch { statTextDescriptions = StatDescriptions.Parse([]); }
         }
         return statTextDescriptions;
+    }
+
+    /// <summary>zh-Hant stat_descriptions blocks extracted from the game's GGPK, matching the wording shown
+    /// under a monster's health bar in the localized client. Falls back to empty if parsing ever fails.</summary>
+    static StatDescriptions LocalizedDescriptions()
+    {
+        if (localizedTextDescriptions is null)
+        {
+            try
+            {
+                localizedTextDescriptions = StatDescriptions.Parse(
+                    AffixText.StatDescriptionsText.Replace("\r\n", "\n").Split('\n'));
+            }
+            catch { localizedTextDescriptions = StatDescriptions.Parse([]); }
+        }
+        return localizedTextDescriptions;
     }
 
     /// <summary>Human-readable affix line: the mod's displayed name plus the client's stat descriptions for its rolled stats.</summary>
@@ -244,9 +261,12 @@ internal static class ChampionPanel
         return name.Length > 0 && name != row.Id ? $"{name}：{text}" : text;
     }
 
-    /// <summary>The mod's own display name (Mods.dat Name), falling back to a spaced form of its id when it has none.</summary>
+    /// <summary>The mod's localized display name (zh-Hant Mods.dat Name), falling back to the server's
+    /// English display name or a spaced form of its id when no localized entry exists.</summary>
     static string DisplayedModName(ModCatalog.Mod row)
     {
+        if (AffixText.ModNames.TryGetValue(row.Id, out string? localized) && localized.Length > 0)
+            return localized;
         string name = row.Name.Trim();
         if (name.Length > 0 && !string.Equals(name, row.Id, StringComparison.Ordinal)) return name;
         string id = row.Id;
@@ -255,11 +275,17 @@ internal static class ChampionPanel
         return id.Trim();
     }
 
-    /// <summary>Turn a mod's rolled stats into the client's description lines (English stat_descriptions wording).</summary>
+    /// <summary>Turn a mod's rolled stats into readable description lines, preferring zh-Hant wording
+    /// (matching the localized monster health-bar text) and falling back to the English client.db text.</summary>
     static List<string> DescribeEffects(ModCatalog.Mod row, IReadOnlyList<int> values)
     {
+        var lines = DescribeEffectsWith(LocalizedDescriptions(), row, values);
+        return lines.Count > 0 ? lines : DescribeEffectsWith(TextDescriptions(), row, values);
+    }
+
+    static List<string> DescribeEffectsWith(StatDescriptions descriptions, ModCatalog.Mod row, IReadOnlyList<int> values)
+    {
         var lines = new List<string>();
-        var descriptions = TextDescriptions();
         if (row.Stats.Count == 0 || descriptions.All.Count == 0) return lines;
         var byStat = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < row.Stats.Count && i < values.Count; i++)

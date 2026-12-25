@@ -1,5 +1,5 @@
 diff --git a/Agents/docs/dev/modding.md b/Agents/docs/dev/modding.md
-index 811b7c87d..171ec333b 100644
+index 875e076c7..dc87a03b2 100644
 --- a/Agents/docs/dev/modding.md
 +++ b/Agents/docs/dev/modding.md
 @@ -246,6 +246,7 @@ in the leagues that list it, then a listed mod's; the other mods' run in every l
@@ -98,10 +98,10 @@ index 47cd64b53..c984edd6d 100644
          bool fullLife = MonsterOnFullLife(g.Monster);
          bool controlledBlaze = supported.Stats.ContainsKey(Stat.SupportRecentIgnitesDamagePerRecentIgnitePlusPctFinal)
 diff --git a/Modules/Core/Game/Monster/GolemDamage.cs b/Modules/Core/Game/Monster/GolemDamage.cs
-index 23b1bbfa6..5c462ac4b 100644
+index 93cf58134..151a5d3b5 100644
 --- a/Modules/Core/Game/Monster/GolemDamage.cs
 +++ b/Modules/Core/Game/Monster/GolemDamage.cs
-@@ -1499,6 +1499,16 @@ public static partial class Game
+@@ -1525,6 +1525,16 @@ public static partial class Game
              SummonBodyDiesLocked(player, g, shown: true, now);
              ShowFallenSpectreLocked(player, g, now);
          }
@@ -119,7 +119,7 @@ index 23b1bbfa6..5c462ac4b 100644
          if (emitLife)
              player.Minions.OutputQueue.Add(new([], "golem died", g.Id, g.Monster, PlayerMinions.OutputKind.Life));
 diff --git a/Modules/Core/Game/Monster/HitSummons.cs b/Modules/Core/Game/Monster/HitSummons.cs
-index 1b4f24c25..c05f90005 100644
+index 1b4f24c25..f5607260d 100644
 --- a/Modules/Core/Game/Monster/HitSummons.cs
 +++ b/Modules/Core/Game/Monster/HitSummons.cs
 @@ -5,6 +5,8 @@ using GameServer.Core.Protocol.Login;
@@ -162,7 +162,7 @@ index 1b4f24c25..c05f90005 100644
  
      static void QueueHolyArmamentLocked(Player player, uint id, SpawnedMonster monster, ushort source)
      {
-@@ -61,7 +68,8 @@ public static partial class Game
+@@ -61,9 +68,13 @@ public static partial class Game
          if (skill is null || GolemStat(skill, Stat.BaseMaxNumberOfAbsolutionSentinels) + GolemStat(skill, Stat.BaseMaxNumberOfDominatedNormalMonsters) <= 0
              || !monster.Hostile || player.PlayerLife == 0) return;
          var gem = SupportedSkill(player, source);
@@ -170,9 +170,14 @@ index 1b4f24c25..c05f90005 100644
 +        string? effectId = SkillsFor(player).EffectId(gem.Effect);
 +        var definition = HitSummonDefinition(effectId);
          if (definition is null || !gem.RequirementsMet) return;
++        // A Scion's Dominating Blow is overridden by the Domination mod to raise same-species champions, so the
++        // dominate-immunity stats (Soul Conduit / Final Gasp) do not block the mark. Other classes keep the stock check.
          if (definition.Family.StartsWith("Dominating", StringComparison.Ordinal)
++            && player.Character.ClassRow != ScionClassRow
              && (monster.Effects[Stat.CannotBeDominated] > 0 || monster.Effects[Stat.CannotBeConvertedOrDominated] > 0)) return;
-@@ -71,16 +79,24 @@ public static partial class Game
+         uint pairKey = 0;
+         bool found = false;
+@@ -71,16 +82,24 @@ public static partial class Game
              if (ReferenceEquals(entry.Value, monster)) { pairKey = entry.Key; found = true; break; }
          if (!found) return;
          bool absolution = definition.Family == "Absolution";
@@ -202,7 +207,7 @@ index 1b4f24c25..c05f90005 100644
          player.Area.Buffs.Set(pairKey, new(absolution ? (ushort)1868 : (ushort)107, player.Id, source,
              U68: Buff.Seconds(duration)));
          HitMarkedMonsters.AddOrUpdate(monster, HitMarkPresent);
-@@ -99,10 +115,31 @@ public static partial class Game
+@@ -99,10 +118,31 @@ public static partial class Game
      static void QueueMarkedDeath(Player player, uint id, SpawnedMonster monster, double now)
      {
          if (player.Summons.HitMarks.Count == 0) return;
@@ -235,7 +240,7 @@ index 1b4f24c25..c05f90005 100644
              player.Summons.HitSummons.Add(new(id, monster, mark.Source, mark.Effect, mark.Gem, true)
                  { PlayerConsumesCorpse = mark.PlayerConsumesCorpse });
          }
-@@ -131,14 +168,18 @@ public static partial class Game
+@@ -131,14 +171,18 @@ public static partial class Game
          foreach (var request in pending)
          {
              var gem = SupportedSkill(player, request.Source);
@@ -258,7 +263,7 @@ index 1b4f24c25..c05f90005 100644
              bool MatchesSource(SupportedGem candidate) => request.WornGrant is { } grant
                  ? candidate.WornGrant == grant
                  : candidate.SourceGem is not null && request.Gem is not null
-@@ -149,6 +190,7 @@ public static partial class Game
+@@ -149,6 +193,7 @@ public static partial class Game
                      || request.Weapon is null && player.Area.Monsters.GetValueOrDefault(request.Target) != request.Monster
                      || request.ConsumeCorpse && (!request.Monster.Dead || request.Monster.CorpseConsumed || request.Monster.Ailments.Shattered))
                      return false;
@@ -266,7 +271,7 @@ index 1b4f24c25..c05f90005 100644
                  var current = SupportedSkill(player, request.Source);
                  return MatchesSource(current) && SameTriggerSource(gem, current)
                      && (request.Kind is not ("Phantasm" or LivingLightningFamily)
-@@ -161,7 +203,10 @@ public static partial class Game
+@@ -161,7 +206,10 @@ public static partial class Game
              int limit = SummonLimit(player, definition, effectiveGem);
              if (limit <= 0) continue;
              var alive = player.Summons.Fighters.Values.Where(g => g.Definition.Kind == definition.Family && !g.Monster.Dead && g.Monster.Life > 0).ToArray();
@@ -278,7 +283,7 @@ index 1b4f24c25..c05f90005 100644
              {
                  var sameSource = alive.Where(g => g.Definition.Effect == gem.Effect && g.Source == request.Source).ToArray();
                  if (sameSource.Length > 0)
-@@ -179,18 +224,142 @@ public static partial class Game
+@@ -179,18 +227,142 @@ public static partial class Game
              int copies = livingLightning
                  ? Math.Clamp(GolemStat(effectiveGem.Stats, Stat.LivingLightningNumberOfMinionsToSpawn), 1, limit)
                  : 1;
@@ -426,7 +431,7 @@ index 1b4f24c25..c05f90005 100644
                  // The raise removes a corpse that was not created as one (SummonFighterCore); it is removed here only otherwise.
                  if (id != 0 && request.ConsumeCorpse)
                      ConsumeHitSummonCorpseLocked(player, request, removedByRaise: !request.Monster.CreatedAsCorpse && request.Monster.ObjectId != 0);
-@@ -198,6 +367,44 @@ public static partial class Game
+@@ -198,6 +370,44 @@ public static partial class Game
          }
      }
  
@@ -472,10 +477,10 @@ index 1b4f24c25..c05f90005 100644
      {
          ConsumeSummonCorpseLocked(player, request.Monster, request.PlayerConsumesCorpse);
 diff --git a/Modules/Core/Game/Monster/Monsters.cs b/Modules/Core/Game/Monster/Monsters.cs
-index c7be61933..cb9485b86 100644
+index ad2045427..f71cdba79 100644
 --- a/Modules/Core/Game/Monster/Monsters.cs
 +++ b/Modules/Core/Game/Monster/Monsters.cs
-@@ -1804,12 +1804,13 @@ public static partial class Game
+@@ -1821,12 +1821,13 @@ public static partial class Game
              int tier = Monsters.AreaTier(player.Layout.Id, player.Layout.Hash, isMap);
              var speciesRows = DaressoKaomEncounters.SelectGladiatorMods(player.Layout.Id, variety,
                  MonsterCatalog.SpeciesModsForArea(variety, tier));
@@ -530,7 +535,7 @@ index 66acaa0a7..644fa5577 100644
  
      internal static byte[]? SentinelOwnershipPresentation(Player player)
 diff --git a/Modules/Core/Game/Monster/Summons.cs b/Modules/Core/Game/Monster/Summons.cs
-index cd3f5b27b..38a2edf9c 100644
+index d553e15f6..397cdcaf9 100644
 --- a/Modules/Core/Game/Monster/Summons.cs
 +++ b/Modules/Core/Game/Monster/Summons.cs
 @@ -12,6 +12,8 @@ public static partial class Game
@@ -552,7 +557,7 @@ index cd3f5b27b..38a2edf9c 100644
                      && player.Summons.Definitions.GetValueOrDefault(g.Id)?.Persistent == true
                      && player.Summons.Until.TryGetValue(g.Id, out double until) && double.IsPositiveInfinity(until))
                  .Select(g => SavedSummon(player, g, now)).ToArray());
-@@ -452,18 +455,41 @@ public static partial class Game
+@@ -452,18 +455,46 @@ public static partial class Game
          object? sourceId = gem.SourceGem is not null ? PlayerInventories.GemIdentity(gem.SourceGem) : null;
          var place = sourceId is null ? default : ItemsOf(player).SocketedGemPlaces().FirstOrDefault(p =>
              ReferenceEquals(PlayerInventories.GemIdentity(p.Gem), sourceId));
@@ -578,17 +583,22 @@ index cd3f5b27b..38a2edf9c 100644
  
 +    // Permanent hit-summon minions (Dominating Blow, Absolution and their Vaal ascensions changed by a mod) are not
 +    // in SummonData: rebuild their definition from the saved row, asking the same rule that made them persistent.
++    // A saved champion keeps its KeepsRaisedLevel marker (Level is only written for one), so it is restored even when
++    // the mod's current rule pauses capture: toggling capture off must not drop the champion already raised.
 +    static SummonCatalog.Definition? HitSummonRestoreDefinition(Player player, SummonedMinions.Saved old)
 +    {
++        bool champion = old.Level is not null;
 +        if (old.Kind is "VaalDomination" or "VaalAbsolution")
 +        {
-+            if (GameEvents.ResolveHitSummonRule(player, old.Kind) is not { Permanent: true } vaalRule) return null;
++            var vaalRule = GameEvents.ResolveHitSummonRule(player, old.Kind);
++            if (vaalRule is not { Permanent: true } && !champion) return null;
 +            uint limit = old.Kind == "VaalAbsolution"
 +                ? Stat.BaseMaxNumberOfVaalAbsolutionSentinels : Stat.BaseMaxNumberOfVaalDominatedMonsters;
 +            return new SummonCatalog.Definition(old.Effect, old.Kind, old.Variety, limit, 0, Persistent: true)
-+            { KeepsRaisedLevel = vaalRule.SameSpecies };
++            { KeepsRaisedLevel = champion || vaalRule?.SameSpecies == true };
 +        }
 +        if (HitSummonDefinition(old.Effect, old.Rarity) is not { } definition) return null;
++        if (champion) return definition with { Persistent = true, KeepsRaisedLevel = true };
 +        return GameEvents.ResolveHitSummonRule(player, old.Effect) is { Permanent: true } rule
 +            ? definition with { Persistent = true, KeepsRaisedLevel = rule.SameSpecies } : definition;
 +    }
@@ -596,7 +606,7 @@ index cd3f5b27b..38a2edf9c 100644
      static ushort RestoredMinionSource(Player player, string effect, ushort source, uint? host, int? socket)
      {
          var candidates = GemSkillEffects(player).Where(g => SkillsFor(player).EffectId(g.Effect) == effect).ToArray();
-@@ -568,6 +594,8 @@ public static partial class Game
+@@ -568,6 +599,8 @@ public static partial class Game
          IReadOnlyDictionary<uint, int> playerStats)
      {
          if (!MinionFamilyAllowed(key => GolemStat(playerStats, key), definition.Family)) return 0;
@@ -605,7 +615,7 @@ index cd3f5b27b..38a2edf9c 100644
          if (definition.LimitStat == 0) return definition.LimitWithoutStat;
          if (definition.Family == "Phantasm" && GolemStat(playerStats, Stat.NumberOfSupportGhostsIsLimitedTo3) != 0)
              return 3;
-@@ -899,9 +927,10 @@ public static partial class Game
+@@ -899,9 +932,10 @@ public static partial class Game
          Dictionary<byte, Item>? restoredEquipment = null, double? remaining = null,
          GolemState.MinionResourceSnapshot? resources = null, bool legacyArrival = false,
          GolemState.Golem? replacingOld = null, bool triggered = false, MonsterModSet? inheritedMods = null,
@@ -618,7 +628,7 @@ index cd3f5b27b..38a2edf9c 100644
  
      static async Task<uint> SummonFighterCore(Player player,
          ushort source, SummonCatalog.Definition definition, (int X, int Y) aim, uint target = 0,
-@@ -912,7 +941,7 @@ public static partial class Game
+@@ -912,7 +946,7 @@ public static partial class Game
          MonsterRarity rarity = MonsterRarity.Normal, IReadOnlyDictionary<uint, int>? retainedStats = null,
          AnimatedSource? preparedEquipment = null, GolemState.Golem? reformingSpectre = null,
          SpectreChildSummon? spectreChild = null, bool arrival = false, SpawnedMonster? plannedCorpse = null,
@@ -627,7 +637,7 @@ index cd3f5b27b..38a2edf9c 100644
      {
          // Legacy Dead Reckoning changes the variety, keeping the warrior gem's source, duration and shared limit.
          bool mage = definition.Family == "Skeleton" && (definition.Id == "SummonSkeletonsAltY"
-@@ -943,7 +972,8 @@ public static partial class Game
+@@ -943,7 +977,8 @@ public static partial class Game
                      int preActorLevel = GolemStat(preGem.Stats, definition.Family == "Spectre" ? Stat.RaisedSpectreLevel : Stat.BaseDisplayMinionActorLevel);
                      if (preActorLevel <= 0 && (definition.Family.StartsWith("Dominating", StringComparison.Ordinal) || definition.Family == "VaalDomination"))
                          preActorLevel = SkillsFor(player).PlayerLevelReq(preGem.Effect, preGem.Level);
@@ -637,7 +647,7 @@ index cd3f5b27b..38a2edf9c 100644
                      await EnsureMonsterTypeSent(player, preVariety, preLevel);
                      if (!CurrentGameWork || player.Closed || player.LeavingArea) return 0;
                  }
-@@ -1020,14 +1050,20 @@ public static partial class Game
+@@ -1020,14 +1055,20 @@ public static partial class Game
              path = "Metadata/Monsters/Clone/" + (player.Character.ClassRow switch { 0 => "Marauder", 1 => "Witch", 2 => "Scion", 3 => "Ranger", 4 => "Duelist", 5 => "Shadow", _ => "Templar" })
                  + "CloneImmobile" + variant + (player.Character.ClassRow switch { 2 when variant.Length > 0 => "__", 4 when variant.Length == 0 => "_", _ => "" });
          }
@@ -659,7 +669,7 @@ index cd3f5b27b..38a2edf9c 100644
          if (actorLevel <= 0 && (definition.Family.StartsWith("Dominating", StringComparison.Ordinal)
              || definition.Family is "VaalDomination" or "HolyArmament" or "Spider" or SpectralSpiritFamily || definition.Id == GuardianWeaponEffect))
              actorLevel = SkillsFor(player).PlayerLevelReq(gem.Effect, gem.Level);
-@@ -1049,7 +1085,7 @@ public static partial class Game
+@@ -1049,7 +1090,7 @@ public static partial class Game
              && GolemStat(gem.Stats, FreshMeatDurationPercent) > 0
              ? FreshMeatSeconds(gem.Stats, SummonDuration(player, definition, gem)) : 0;
          var fighter = new GolemState.Golem(0, null!, native, source,
@@ -668,7 +678,7 @@ index cd3f5b27b..38a2edf9c 100644
          { GemLevel = gem.Level, Quality = gem.Quality, Own = SummonOwnStats(player, definition.Family, gem), Player = new(playerStats), Limit = limit,
              SummonedAt = replacement?.SummonedAt ?? reformingSpectre?.SummonedAt ?? AreaTime(player),
              RestoredInArea = replacement?.Old.RestoredInArea ?? reformingSpectre?.RestoredInArea ?? arrival,
-@@ -1145,6 +1181,12 @@ public static partial class Game
+@@ -1145,6 +1186,12 @@ public static partial class Game
              ownedInitialDeath: pools.Fatal,
              ownedLooks: reflection ? Looks(player, ItemsOf(player)) : SummonLooks(player, visibleGear),
              ownedBaseData: baseData,
@@ -681,7 +691,7 @@ index cd3f5b27b..38a2edf9c 100644
              ownedAdmission: () => (replacement is null || SummonReplacementCurrentLocked(player, replacement))
                  && (animated?.GuardianGear is not { } guardian || AnimatedGuardianGearCurrentLocked(player, guardian))
                  && AdmitAnimatedSource(),
-@@ -1354,10 +1396,17 @@ public static partial class Game
+@@ -1364,10 +1411,17 @@ public static partial class Game
  
      static bool CanReformSpectreLocked(Player player, GolemState.Golem spectre, double now)
      {
@@ -702,7 +712,7 @@ index cd3f5b27b..38a2edf9c 100644
      }
  
      static bool RefreshSpectreLimitLocked(Player player, IReadOnlyDictionary<uint, int> playerStats, double now)
-@@ -1567,7 +1616,7 @@ public static partial class Game
+@@ -1577,7 +1631,7 @@ public static partial class Game
                  if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
                  { transientAbort = true; break; }
                  var old = restore[i];
@@ -711,7 +721,7 @@ index cd3f5b27b..38a2edf9c 100644
                      && (definition.Id != "SummonSkeletons" || !PermanentSkeletonWarriors(definition, CharacterPlayerStats(player))))
                  {
                      guard.NextIndex = i + 1;
-@@ -1581,7 +1630,9 @@ public static partial class Game
+@@ -1591,7 +1645,9 @@ public static partial class Game
                  int bodySize = Monsters.Find(restoredVariety) is { } v ? Math.Clamp(v.ObjectSize - 1, 0, 127) : 1;
                  uint restoredId = await SummonFighter(player, source, definition,
                      NextToPlayer(player, bodySize), restoredVariety: restoredVariety, life: old.Life, restoredEquipment: old.Equipment,
@@ -722,7 +732,7 @@ index cd3f5b27b..38a2edf9c 100644
                  if (restoredId == 0)
                  {
                      if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0)
-@@ -1621,6 +1672,12 @@ public static partial class Game
+@@ -1631,6 +1687,12 @@ public static partial class Game
      static bool PendingSpectreRecovery(GolemState.Golem fighter) =>
          fighter.Definition.Kind == "Spectre" && fighter.Monster.Dead && double.IsFinite(fighter.ReviveAt);
  
@@ -735,7 +745,7 @@ index cd3f5b27b..38a2edf9c 100644
      public static async Task SummonsTick(Player player, double now)
      {
          if (!player.Connection.PlayerSent || !CurrentGameWork || player.Closed || player.LeavingArea
-@@ -1763,16 +1820,25 @@ public static partial class Game
+@@ -1773,16 +1835,25 @@ public static partial class Game
                  int liveLimit = spiritGuards ? RangedAnimatedWeaponLimit(playerStats) : SummonLimit(player, summon, gem);
                  bool sharedSkeletonCap = GolemStat(playerStats, Stat.KeystoneAbyssGhastly) != 0
                      && fighter.Definition.Kind is "Skeleton" or "VaalSkeleton";
@@ -768,7 +778,7 @@ index cd3f5b27b..38a2edf9c 100644
                  {
                      rescaled.Add((fighter, state.Definitions[fighter.Id],
                          fighter.Equipment.Count > 0 ? fighter.Equipment : null, fighter.Monster.Variety!.Id,
-@@ -1791,9 +1857,19 @@ public static partial class Game
+@@ -1801,9 +1872,19 @@ public static partial class Game
              }
          }
          foreach (var (old, definition) in reforming)
@@ -860,7 +870,7 @@ index 34b6affec..33f3fc63f 100644
      }
  }
 diff --git a/src/GameServer.Gateway/Modding/GameEvents.cs b/src/GameServer.Gateway/Modding/GameEvents.cs
-index d65424356..2bc3ba0b5 100644
+index 37b145812..6b90b5b6a 100644
 --- a/src/GameServer.Gateway/Modding/GameEvents.cs
 +++ b/src/GameServer.Gateway/Modding/GameEvents.cs
 @@ -483,6 +483,22 @@ public static class CombatActors
