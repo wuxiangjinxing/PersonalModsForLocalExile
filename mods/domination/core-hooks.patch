@@ -933,10 +933,10 @@ index 34b6affec..33f3fc63f 100644
      }
  }
 diff --git a/Modules/Core/Game/Skill/LinkSkills.cs b/Modules/Core/Game/Skill/LinkSkills.cs
-index 70e4bd836..89d6ca77e 100644
+index 70e4bd836..6e533e9ce 100644
 --- a/Modules/Core/Game/Skill/LinkSkills.cs
 +++ b/Modules/Core/Game/Skill/LinkSkills.cs
-@@ -29,9 +29,11 @@ public static partial class Game
+@@ -29,9 +29,11 @@
          return current() && await StartLink(player, skillId, targetId);
      }
  
@@ -949,7 +949,7 @@ index 70e4bd836..89d6ca77e 100644
          public readonly SpawnedMonster Monster = monster;
          public readonly PlayerMinions.Minion? Minion = minion;
      }
-@@ -90,7 +92,7 @@ public static partial class Game
+@@ -90,7 +92,7 @@
          LinkSkills.Link link;
          double now = AreaTime(player);
          if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0) return false;
@@ -958,18 +958,18 @@ index 70e4bd836..89d6ca77e 100644
          {
              Console.WriteLine($"[gateway] {player.Connection.Remote} skill 0x{skillId:x4} {effectId}: no link target (an allied player or companion, or a damageable minion with link_skills_can_target_minions, within {LinkSkills.Range(Player(Stat.LinkSkillRangePlusPct))} cells)");
              return false;
-@@ -142,7 +144,9 @@ public static partial class Game
+@@ -142,7 +144,9 @@
          else if (player.Companion is { } comp && comp.EntityId == target)
              LinkTargetTags.Add(link, new(isCompanion: true, isPermanent: comp.IsPermanent, comp.Monster));
          else if (recipient.Minion is { } minion)
 -            LinkTargetTags.Add(link, new(isCompanion: false, isPermanent: false, minion.Monster, minion));
 +            LinkTargetTags.Add(link, new(isCompanion: false, isPermanent: false, minion.Monster, minion,
-+                isDominationChampion: player.Character.ClassRow == ScionClassRow && effectId == "SoulLink"
++                isDominationChampion: player.Character.ClassRow == ScionClassRow
 +                    && player.Summons.Definitions.GetValueOrDefault(minion.Id)?.KeepsRaisedLevel == true));
          player.Links.Add(link);
          player.RecentEvents.Record(StatConditions.LinkedTarget, now);
          if (RandomRolls.Chance(Player(Stat.ChanceToStartEnergyShieldRechargePctOnLinkingTarget), 100, AreaRng(player)))
-@@ -177,7 +181,8 @@ public static partial class Game
+@@ -177,7 +181,8 @@
      }
  
      // The client's filter (0x141bfaf20) recognizes other players, companions, and talent-enabled damageable minions.
@@ -979,25 +979,27 @@ index 70e4bd836..89d6ca77e 100644
      {
          var here = player.Walk.Position(now);
          int range = LinkSkills.Range(playerStats(Stat.LinkSkillRangePlusPct));
-@@ -197,11 +202,15 @@ public static partial class Game
+@@ -197,11 +202,17 @@
              if (Reachable(pos)) valid.Add(new(comp.EntityId, pos));
          }
          bool allMinions = playerStats(Stat.LinkSkillsCanTargetMinions) != 0;
 -        if (allMinions || playerStats(Stat.LinkSkillsCanTargetAnimateGuardian) != 0)
 +        bool guardianAllowed = playerStats(Stat.LinkSkillsCanTargetAnimateGuardian) != 0;
-+        bool scionSoulLink = player.Character.ClassRow == ScionClassRow && effectId == "SoulLink";
-+        if (allMinions || guardianAllowed || scionSoulLink)
++        // A Scion can link a Domination champion with any link skill; without the minion-targeting talents,
++        // champions are the only minions ever offered as link targets.
++        bool scionChampionLink = player.Character.ClassRow == ScionClassRow;
++        if (allMinions || guardianAllowed || scionChampionLink)
          {
              foreach (var m in player.Minions.All)
              {
 -                if (!allMinions && m.Kind != "AnimatedGuardian") continue;
-+                bool champion = scionSoulLink
++                bool champion = scionChampionLink
 +                    && player.Summons.Definitions.GetValueOrDefault(m.Id)?.KeepsRaisedLevel == true;
 +                if (!allMinions && !(guardianAllowed && m.Kind == "AnimatedGuardian") && !champion) continue;
                  if (valid.Any(v => v.Id == m.Id)) continue;
                  if (!LinkTargetAliveLocked(player, m)
                      || m.Monster.Invulnerable || m.Monster.Effects[Stat.BaseCannotBeDamaged] != 0
-@@ -225,7 +234,8 @@ public static partial class Game
+@@ -225,7 +236,8 @@
  
      static bool RequiresMinionLinkPermission(LinkSkills.Link link, bool guardianAllowed) =>
          link.PlayerTarget is null && (!LinkTargetTags.TryGetValue(link, out var tag)
@@ -1007,31 +1009,30 @@ index 70e4bd836..89d6ca77e 100644
  
      static bool LinkTargetAliveLocked(Player player, LinkSkills.Link link) =>
          link.PlayerTarget is { } peer ? LinkPeerPresent(player, peer) && peer.PlayerLife > 0 : LinkTargetAliveLocked(player, link.Target);
-@@ -237,6 +247,13 @@ public static partial class Game
+@@ -236,6 +248,12 @@
+ 
      static bool IsPermanentMercenaryLink(LinkSkills.Link link) =>
          LinkTargetTags.TryGetValue(link, out var tag) && tag.IsPermanent;
- 
-+    /// <summary>A Scion's Soul Link to a Domination champion: the champion takes the Scion's damage first and
++
++    /// <summary>A Scion's link of any kind to a Domination champion: the champion takes the Scion's damage first and
 +    /// its death ends the link instead of killing the Scion. The tag keeps this identity after the champion dies.</summary>
 +    static bool IsDominationChampionLink(Player player, LinkSkills.Link link) =>
 +        player.Character.ClassRow == ScionClassRow
-+        && link.EffectId == "SoulLink"
 +        && LinkTargetTags.TryGetValue(link, out var tag) && tag.IsDominationChampion;
-+
+ 
      // The companion was taken away (reserved, swapped, its follower stat refunded), not killed: the link just ends.
      static bool IsDespawnedCompanionLink(LinkSkills.Link link) =>
-         LinkTargetTags.TryGetValue(link, out var tag) && tag.IsCompanion && tag.Monster is { Dead: false, Life: > 0 };
-@@ -395,7 +412,8 @@ public static partial class Game
+@@ -395,7 +413,8 @@
      /// <summary>
      /// One step of the player's links at game time <paramref name="now"/> (StartPlayerMinions, after the minions' step).
      /// A target dying while linked kills the caster through the normal death path, including a minion reaching its
 -    /// lifetime. Each link accrues its mana or life cost only while active. Its duration and an existing out-of-range
-+    /// lifetime. A Scion's Soul Link to a Domination champion is exempt: the champion dies alone and only the link ends.
++    /// lifetime. A Scion's link to a Domination champion is exempt: the champion dies alone and only the link ends.
 +    /// Each link accrues its mana or life cost only while active. Its duration and an existing out-of-range
      /// deadline still apply when one frame spans both the deadline and a target update.
      /// </summary>
      public static async Task LinkSkillsTick(Player player, double now)
-@@ -410,6 +428,7 @@ public static partial class Game
+@@ -410,6 +429,7 @@
          var ended = new List<string>();
          bool died = false, paid = false;
          uint lifePaid = 0;
@@ -1039,7 +1040,7 @@ index 70e4bd836..89d6ca77e 100644
          if (!CurrentGameWork || player.Closed || player.LeavingArea) return;
          var links = player.Links;
          var spent = links.Flasks.Where(f => now >= f.Until || !LinkTargetAliveLocked(player, f.Target)).ToArray();
-@@ -445,13 +464,22 @@ public static partial class Game
+@@ -445,13 +465,22 @@
                      if ((link.PlayerTarget is { } peer && !LinkPeerPresent(player, peer)) || IsDespawnedCompanionLink(link))
                          continue;
                      double deathAt = LinkTargetDeathAt(link, now);
@@ -1067,7 +1068,7 @@ index 70e4bd836..89d6ca77e 100644
                  }
                  if (paysMana && link.ManaPerMinute > 0)
                  {
-@@ -515,7 +543,8 @@ public static partial class Game
+@@ -515,7 +544,8 @@
                  if (exhausted) why = "not enough life";
              }
              if (why is null && now >= end)
