@@ -1,0 +1,11 @@
+{
+  "id": "lece-cjk-font",
+  "name": "LECE 中文字体 (CJK Overlay Font)",
+  "version": "1.0.5",
+  "author": "caoli",
+  "description": "Merges a Simplified Chinese TrueType font into the LECE default ImGui font so Chinese text in the Mod Configuration Menu renders correctly.",
+  "sdkVersionRange": ">=1.7.0 <2.0.0",
+  "assembly": "lece-cjk-font.Client.dll",
+  "enabled": true,
+  "loadBefore": ["autostash", "filthy-cheater-mod", "necropolis"]
+}
