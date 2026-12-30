@@ -41,6 +41,11 @@ public sealed class DominationClient : IClientMod
 
     IClientContext? context;
     string? activeLanguage; // null = 英文（直接用服务端下发的英文名，不查表）
+    /// <summary>按钮是否显示中文：ini 语言含 Chinese，或英文/未指定时按 Windows 界面语言兜底，
+    /// 以覆盖「汉化客户端 + language=en」的中文环境。</summary>
+    bool ChineseButtons => activeLanguage is null
+        ? FallbackLanguage() is not null
+        : activeLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase);
     IUiWindow? window;
     ILabel? title, subtitle, pageLabel;
     IButton? toggleButton;
@@ -151,7 +156,9 @@ public sealed class DominationClient : IClientMod
 
         void Bind(string id, Action action)
         {
-            if (w.Find<IButton>(id) is { } button) button.Clicked += action;
+            if (w.Find<IButton>(id) is not { } button) return;
+            button.Text = ButtonLabel(id, ChineseButtons);
+            button.Clicked += action;
         }
     }
 
@@ -316,6 +323,23 @@ public sealed class DominationClient : IClientMod
         return fallback;
     }
 
+    /// <summary>Panel button labels; Chinese environment uses Simplified Chinese (including the
+    /// localized client with language=en running on a Chinese Windows UI).</summary>
+    static string ButtonLabel(string id, bool chinese, bool? captureEnabled = null) => (id, chinese) switch
+    {
+        ("prev", true) => "上一页",
+        ("next", true) => "下一页",
+        ("refresh", true) => "刷新",
+        ("close", true) => "关闭",
+        ("capture", true) => captureEnabled is null ? "捕获：…" : captureEnabled == true ? "捕获：开" : "捕获：关",
+        ("prev", false) => "Previous",
+        ("next", false) => "Next",
+        ("refresh", false) => "Refresh",
+        ("close", false) => "Close",
+        ("capture", false) => captureEnabled is null ? "Capture: ..." : captureEnabled == true ? "Capture: ON" : "Capture: OFF",
+        _ => "",
+    };
+
     static DisplayRow MakeRow(string raw, int start, int end, RowKind kind, int rawNameEnd)
     {
         end = Math.Clamp(end, start, raw.Length);
@@ -410,7 +434,7 @@ public sealed class DominationClient : IClientMod
             subtitle.SetForegroundColorRgba(report is null || report.Level == 0 ? Muted : RarityColor(report.Rarity));
         }
         if (toggleButton is not null)
-            toggleButton.Text = report is null ? "Capture: ..." : report.CaptureEnabled ? "Capture: ON" : "Capture: OFF";
+            toggleButton.Text = ButtonLabel("capture", ChineseButtons, report?.CaptureEnabled);
 
         int start = page < pageStarts.Count ? pageStarts[page] : 0;
         int end = page + 1 < pageStarts.Count ? pageStarts[page + 1] : displayRows.Length;
@@ -511,7 +535,7 @@ public sealed class DominationClient : IClientMod
         retryTimer = 0;
     }
 
-    static string Markup()
+    string Markup()
     {
         var b = new StringBuilder();
         b.AppendLine("// Domination champion attributes panel (3.29.3d)");
@@ -535,12 +559,12 @@ public sealed class DominationClient : IClientMod
         Label("champion_subtitle", 30, 34, 660, 30, "MiddleCentre", "");
         // Compact defaults; inherited-stat rows are moved/resized at runtime to reserve two text lines.
         for (int i = 0; i < LabelCount; i++) Label($"line_{i}", 48, 92 + i * 29, 624, 28, "MiddleLeft", "");
-        Button("prev", 48, 476, 90, "Previous");
-        Button("next", 146, 476, 90, "Next");
+        Button("prev", 48, 476, 90);
+        Button("next", 146, 476, 90);
         Label("page_label", 244, 476, 90, 32, "MiddleCentre", "1 / 1");
-        Button("refresh", 342, 476, 90, "Refresh");
-        Button("capture", 440, 476, 140, "Capture: ...");
-        Button("close", 588, 476, 102, "Close");
+        Button("refresh", 342, 476, 90);
+        Button("capture", 440, 476, 140);
+        Button("close", 588, 476, 102);
         b.AppendLine("end");
         return b.ToString();
 
@@ -557,14 +581,14 @@ public sealed class DominationClient : IClientMod
             b.AppendLine($"\t\ttext = \"{text}\";");
             b.AppendLine("\tend");
         }
-        void Button(string id, int x, int y, int w, string text)
+        void Button(string id, int x, int y, int w)
         {
             b.AppendLine("\tbegin Button");
             b.AppendLine($"\t\tid = {id};");
             b.AppendLine($"\t\tlocation = {x}, {y};");
             b.AppendLine($"\t\tsize = {w}, 32;");
             b.AppendLine("\t\tmouse_enabled = true;");
-            b.AppendLine($"\t\ttext = \"{text}\";");
+            b.AppendLine($"\t\ttext = \"{ButtonLabel(id, ChineseButtons)}\";");
             b.AppendLine("\tend");
         }
     }

@@ -40,7 +40,9 @@ The Vaal skills use the game's separate ascension mechanic to upgrade an existin
   next row; pagination is computed from the actual row heights. In inherited-stat rows the stat
   name and its value are rendered as two colors (light blue name, bright gold value). The panel
   has Previous/Next paging, Refresh, a **Capture: ON/OFF** button that toggles the same capture
-  switch as `/domination` (Scions only), and Close; it closes and clears its cached report on
+  switch as `/domination` (Scions only), and Close (button labels switch to Chinese — 上一页 / 下一页
+  / 刷新 / 捕获：开·关 / 关闭 — when the game or Windows UI language is Chinese, including a
+  localized client with `language=en`); it closes and clears its cached report on
   area change or disconnect, and requests a fresh snapshot every time it is opened. `/champion`
   prints a short summary plus the capture state in chat and reminds you of the hotkey.
 - **Capture switch:** Scions can use `/domination on`, `/domination off`,
