@@ -74,6 +74,11 @@ in [`core-hooks.patch`](core-hooks.patch).
   — the LECE client plugin that draws the Alt+J panel.
 - `core-hooks.patch` — diff of the core changes in LocalExile-source (base
   `52c6abe68213558716ecbf028baaced60bdbeee1`, upstream `main` on 2026-12-23) required by this mod.
+- `core-hooks-dev.patch` — full core patch for the newer Dev baseline
+  `c6590591b0` (upstream `main` on 2027-01-02), including Dev-compatible
+  `CreateWithHeld`, shared champion summon slots, Soul Link champion diversion,
+  Scion champion rules and the `MonsterMods.GetDelegate` `[JsonIgnore]` fix. Use this
+  instead of `core-hooks.patch` when your LocalExile source tree is on `c6590591b0`.
 - `core-hooks-4069a1d.patch` — previous full core patch for the older
   `4069a1d2c9633117458759676ef5ed8f7b8a3d65` (v0.9.1-beta) baseline, kept for source trees that
   still use it.
@@ -95,6 +100,17 @@ If your local source tree is still on the older `4069a1d` (v0.9.1-beta) baseline
 to `52c6abe` first and apply `core-hooks.patch`, or apply `core-hooks-4069a1d.patch` instead.
 `git apply --3way` against a newer `main` is not supported; if `git apply --check` reports
 conflicts, verify that your tree matches the pinned baseline above.
+
+For a Dev source tree on upstream `main` commit `c6590591b0`, use
+[`core-hooks-dev.patch`](core-hooks-dev.patch) instead:
+
+```sh
+cd <LocalExile-Dev>
+git apply --check <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks-dev.patch
+git apply <path/to/PersonalModsForLocalExile>/mods/domination/core-hooks-dev.patch
+```
+
+The two full patches are alternatives for their pinned baselines, not cumulative.
 
 If your source tree already has an earlier version of the Domination core hooks, apply the
 incremental patches in the order listed below instead of the full patch.
