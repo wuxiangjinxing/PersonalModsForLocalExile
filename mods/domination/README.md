@@ -82,6 +82,8 @@ in [`core-hooks.patch`](core-hooks.patch).
 - `core-hooks-4069a1d.patch` — previous full core patch for the older
   `4069a1d2c9633117458759676ef5ed8f7b8a3d65` (v0.9.1-beta) baseline, kept for source trees that
   still use it.
+- `sql/` — `client.db` migrations that add the Domination gem/skill and the Noble Blood
+  passive-granted version (with a Chinese text override). See "Client database migrations" below.
 
 ## Core requirements
 
@@ -133,6 +135,24 @@ location with `-p:LocalExileSdkPath=...` or `-p:ModClientOutput=...` when buildi
 machine). Then enable `domination` in the client's LECE mod list and restart the client.
 The server half works without the client plugin; `/champion` remains available as a chat
 fallback.
+
+### Client database migrations
+
+The Domination gem/skill data and the Noble Blood passive-granted skill are added to `client.db`
+by three SQL migrations in [`sql/`](sql/). Copy all three files into
+`<LocalExile>/sql/updates/client_fixes/` (keep the exact filenames — `SqlUpdater` runs them in
+filename order and records them in the `updates` table on Gateway start):
+
+1. `2026_12_20_domination_skill.sql` — installs the obtainable Domination gem on otherwise unused
+   `SkillGemReplicate` rows (Siosa / Lilly Roth vendors and gem index).
+2. `2026_12_20_domination_passive_grant.sql` — restores the Replicate chain, removes the vendor
+   routes and rehosts Domination on unused `Slice And Dice` rows as a level-20 passive grant from
+   `AscendancyLuminary9_` (Noble Blood). **Run this after (or instead of) the gem migration.**
+3. `2026_12_20_domination_passive_grant_zh.sql` — Chinese `DisplayedName` (`支配`) and
+   `Description` for the passive-granted skill; must run last.
+
+All three are applied in filename order on a fresh Dev `client.db`; migration 2 supersedes the
+gem route installed by migration 1, and migration 3 supplies the Chinese text.
 
 ### Experimental species modifier inheritance
 
